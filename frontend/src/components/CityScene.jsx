@@ -1,5 +1,6 @@
 import { useEffect } from "react";
 import { Canvas } from "@react-three/fiber";
+import * as THREE from "three";
 import ParisEnvironment from "./ParisEnvironment";
 import EiffelTower from "./EiffelTower";
 import HaussmannBuilding from "./HaussmannBuilding";
@@ -46,27 +47,33 @@ export default function CityScene({
       <Canvas
         shadows
         dpr={[1, 2]}
-        gl={{ antialias: true, powerPreference: "high-performance" }}
+        gl={{
+          antialias: true,
+          powerPreference: "high-performance",
+          toneMapping: THREE.ACESFilmicToneMapping,
+          toneMappingExposure: 1.05,
+        }}
         camera={{ position: [12, 58, 86], fov: 40, near: 0.5, far: 280 }}
       >
         <color attach="background" args={["#c3e3fb"]} />
-        <fog attach="fog" args={["#dceefb", 95, 225]} />
+        <fog attach="fog" args={["#dceefb", 98, 230]} />
 
         {/* Bright Parisian daylight lighting */}
-        <hemisphereLight args={["#e8f5ff", "#cbb898", 0.95]} />
+        <hemisphereLight args={["#eef7ff", "#cbb898", 1.0]} />
         <directionalLight
-          position={[36, 52, 34]}
-          intensity={1.65}
+          position={[36, 54, 34]}
+          intensity={1.72}
           color="#fff9eb"
           castShadow
-          shadow-mapSize={[1024, 1024]}
+          shadow-mapSize={[2048, 2048]}
           shadow-camera-near={10}
-          shadow-camera-far={160}
-          shadow-camera-left={-52}
-          shadow-camera-right={52}
-          shadow-camera-top={52}
-          shadow-camera-bottom={-52}
-          shadow-bias={-0.0005}
+          shadow-camera-far={165}
+          shadow-camera-left={-54}
+          shadow-camera-right={54}
+          shadow-camera-top={54}
+          shadow-camera-bottom={-54}
+          shadow-bias={-0.0004}
+          shadow-normalBias={0.04}
         />
         <directionalLight position={[-30, 24, -25]} intensity={0.42} color="#cde7ff" />
 

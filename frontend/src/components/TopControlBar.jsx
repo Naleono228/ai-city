@@ -289,11 +289,13 @@ export default function TopControlBar({
                   <span className={`int-pill ${integrations.openai_configured ? "ok" : "warn"}`}>
                     OpenAI: {integrations.openai_configured ? "Подключён" : "Синтез (нет ключа)"}
                   </span>
-                  <span className={`int-pill ${integrations.telegram_ready ? "ok" : "warn"}`}>
-                    Telegram: {integrations.telegram_ready ? "Активен" : "Не задан токен"}
-                  </span>
-                  <span className={`int-pill ${integrations.discord_outbound_ready ? "ok" : "warn"}`}>
-                    Discord: {integrations.discord_two_way_ready ? "2-сторонний" : integrations.discord_outbound_ready ? "Webhook" : "Не задан"}
+                  <span className={`int-pill ${integrations.telegram_ready ? "ok" : integrations.telegram_bot_configured ? "warn" : "warn"}`}>
+                    Telegram ({integrations.telegram_bot_username || "@naokiagentsbot"}):{" "}
+                    {integrations.telegram_ready
+                      ? `Подключён (@${integrations.telegram_admin_username || "naokillenoo"})`
+                      : integrations.telegram_bot_configured
+                        ? `Ждёт /start от @${integrations.telegram_admin_username || "naokillenoo"}`
+                        : "Не задан токен"}
                   </span>
                 </div>
               </div>

@@ -5,6 +5,7 @@ import { PARIS_BUILDINGS } from "../scene/pathfinding";
 import {
   SHARED_GEOMETRIES,
   SHARED_MATERIALS,
+  getAwningMaterial,
   getMonitorMaterial,
 } from "../scene/sharedAssets";
 import ParisSign3D from "./ParisSign3D";
@@ -353,11 +354,22 @@ export default function HaussmannBuilding({
       {/* Interior stations & department equipment */}
       <DepartmentInterior name={building.name} color={building.color} doorSign={doorSign} />
 
-      {/* Cafe outdoor sidewalk bistro tables */}
+      {/* Cafe outdoor sidewalk bistro tables + potted cypress shrubs */}
       {building.name === "Кафе" && (
         <group position={[0, 0, doorSign * (depth / 2 + 2.1)]}>
           <CafeBistroTable position={[-3.4, 0, 0]} umbrellaColor="#d97706" />
           <CafeBistroTable position={[3.4, 0, 0]} umbrellaColor="#b45309" />
+          {[-5.5, 5.5].map((px, idx) => (
+            <group key={idx} position={[px, 0.2, -0.5]}>
+              <mesh position={[0, 0.25, 0]} material={SHARED_MATERIALS.deskWood}>
+                <cylinderGeometry args={[0.32, 0.24, 0.45, 10]} />
+              </mesh>
+              <mesh position={[0, 0.85, 0]} castShadow>
+                <coneGeometry args={[0.38, 1.05, 8]} />
+                <meshStandardMaterial color="#3c7d36" roughness={0.85} />
+              </mesh>
+            </group>
+          ))}
         </group>
       )}
 
@@ -375,54 +387,82 @@ export default function HaussmannBuilding({
 
         {/* Stone cornice bands */}
         <mesh position={[0, 1.45, 0]} material={SHARED_MATERIALS.limestoneTrim}>
-          <boxGeometry args={[width + 0.28, 0.22, depth + 0.28]} />
+          <boxGeometry args={[width + 0.34, 0.24, depth + 0.34]} />
+        </mesh>
+        <mesh position={[0, 3.88, 0]} material={SHARED_MATERIALS.limestoneTrim}>
+          <boxGeometry args={[width + 0.2, 0.14, depth + 0.2]} />
         </mesh>
         <mesh position={[0, 6.82, 0]} material={SHARED_MATERIALS.limestoneTrim}>
-          <boxGeometry args={[width + 0.45, 0.3, depth + 0.45]} />
+          <boxGeometry args={[width + 0.52, 0.34, depth + 0.52]} />
         </mesh>
 
-        {/* Front & Back Haussmannian Windows + Wrought Iron Juliet Balconies */}
+        {/* Framed entrance stone portal */}
+        <group position={[0, 1.25, doorSign * (depth / 2 + 0.08)]}>
+          <mesh position={[-1.85, 0, 0]} material={SHARED_MATERIALS.limestoneTrim}>
+            <boxGeometry args={[0.36, 2.2, 0.26]} />
+          </mesh>
+          <mesh position={[1.85, 0, 0]} material={SHARED_MATERIALS.limestoneTrim}>
+            <boxGeometry args={[0.36, 2.2, 0.26]} />
+          </mesh>
+          <mesh position={[0, 1.15, 0]} material={SHARED_MATERIALS.limestoneTrim}>
+            <boxGeometry args={[4.1, 0.32, 0.32]} />
+          </mesh>
+        </group>
+
+        {/* Front & Back Haussmannian Windows with Stone Surrounds + Wrought Iron Juliet Balconies */}
         {windowCols.map((wx, idx) => (
           <group key={idx}>
             {[2.85, 5.05].map((wy, rowIdx) => (
               <group key={rowIdx}>
-                {/* Front facade window */}
+                {/* Front facade window surround & glass */}
                 <mesh
-                  position={[wx, wy, doorSign * (depth / 2 + 0.03)]}
-                  material={SHARED_MATERIALS.windowGlass}
+                  position={[wx, wy, doorSign * (depth / 2 + 0.02)]}
+                  material={SHARED_MATERIALS.limestoneTrim}
                 >
-                  <boxGeometry args={[1.15, 1.45, 0.08]} />
+                  <boxGeometry args={[1.4, 1.68, 0.06]} />
                 </mesh>
                 <mesh
-                  position={[wx, wy - 0.48, doorSign * (depth / 2 + 0.14)]}
+                  position={[wx, wy, doorSign * (depth / 2 + 0.05)]}
+                  material={SHARED_MATERIALS.windowGlass}
+                >
+                  <boxGeometry args={[1.15, 1.44, 0.06]} />
+                </mesh>
+                <mesh
+                  position={[wx, wy - 0.52, doorSign * (depth / 2 + 0.15)]}
                   material={SHARED_MATERIALS.wroughtIron}
                 >
-                  <boxGeometry args={[1.32, 0.32, 0.14]} />
+                  <boxGeometry args={[1.38, 0.32, 0.14]} />
                 </mesh>
 
                 {/* Back facade window */}
                 <mesh
-                  position={[wx, wy, -doorSign * (depth / 2 + 0.03)]}
+                  position={[wx, wy, -doorSign * (depth / 2 + 0.02)]}
+                  material={SHARED_MATERIALS.limestoneTrim}
+                >
+                  <boxGeometry args={[1.4, 1.68, 0.06]} />
+                </mesh>
+                <mesh
+                  position={[wx, wy, -doorSign * (depth / 2 + 0.05)]}
                   material={SHARED_MATERIALS.windowGlass}
                 >
-                  <boxGeometry args={[1.15, 1.45, 0.08]} />
+                  <boxGeometry args={[1.15, 1.44, 0.06]} />
                 </mesh>
               </group>
             ))}
           </group>
         ))}
 
-        {/* Colored storefront awning above front doorway */}
+        {/* Striped Parisian fabric storefront awning */}
         <mesh
-          position={[0, 2.35, doorSign * (depth / 2 + 0.65)]}
-          rotation={[doorSign * 0.35, 0, 0]}
+          position={[0, 2.38, doorSign * (depth / 2 + 0.72)]}
+          rotation={[doorSign * 0.36, 0, 0]}
+          material={getAwningMaterial(building.color)}
           castShadow
         >
-          <boxGeometry args={[4.4, 0.18, 1.5]} />
-          <meshStandardMaterial color={building.color} roughness={0.5} />
+          <boxGeometry args={[4.5, 0.16, 1.6]} />
         </mesh>
 
-        {/* Dark-grey slate Mansard roof aligned cleanly with rectangular facade */}
+        {/* Dark-grey standing-seam slate Mansard roof aligned flush with rectangular facade */}
         <mesh
           position={[0, 8.2, 0]}
           rotation={[0, Math.PI / 4, 0]}
@@ -432,10 +472,36 @@ export default function HaussmannBuilding({
         >
           <cylinderGeometry args={[width * 0.54, width * 0.71, 2.5, 4]} />
         </mesh>
-        {/* Zinc roof ridge cap */}
+
+        {/* Parisian dormer windows (lucarnes) along front mansard slope */}
+        {[-3.4, 0, 3.4].map((dx, idx) => (
+          <group key={idx} position={[dx, 7.95, doorSign * (depth * 0.44)]}>
+            <mesh material={SHARED_MATERIALS.limestoneTrim}>
+              <boxGeometry args={[1.1, 1.15, 0.7]} />
+            </mesh>
+            <mesh position={[0, 0, doorSign * 0.37]} material={SHARED_MATERIALS.windowGlass}>
+              <boxGeometry args={[0.74, 0.85, 0.06]} />
+            </mesh>
+            <mesh position={[0, 0.72, 0]} material={SHARED_MATERIALS.mansardRoof}>
+              <coneGeometry args={[0.78, 0.45, 4]} />
+            </mesh>
+          </group>
+        ))}
+
+        {/* Zinc roof ridge cap & terracotta chimney pots */}
         <mesh position={[0, 9.52, 0]} material={SHARED_MATERIALS.wroughtIron}>
           <boxGeometry args={[width * 0.74, 0.16, depth * 0.74]} />
         </mesh>
+        {[-width * 0.25, width * 0.25].map((cx, idx) => (
+          <group key={idx} position={[cx, 9.95, 0]}>
+            <mesh material={SHARED_MATERIALS.limestoneTrim}>
+              <boxGeometry args={[0.65, 0.75, 0.65]} />
+            </mesh>
+            <mesh position={[0, 0.52, 0]} material={SHARED_MATERIALS.deskWood}>
+              <cylinderGeometry args={[0.14, 0.16, 0.38, 8]} />
+            </mesh>
+          </group>
+        ))}
       </group>
 
       {/* Rooftop Parisian enamel plaque (auto-hidden when inside cutaway) */}

@@ -2,6 +2,7 @@ import { useRef } from "react";
 import { useFrame } from "@react-three/fiber";
 import { buildParisRoute, getStationPosition } from "../scene/pathfinding";
 import {
+  AGENT_HAIR_MATERIALS,
   SHARED_GEOMETRIES,
   SHARED_MATERIALS,
   getAgentJacketMaterial,
@@ -48,6 +49,7 @@ function AgentFigure({
   });
 
   const jacketMat = getAgentJacketMaterial(agent.color || "#2563eb");
+  const hairMat = AGENT_HAIR_MATERIALS[agent.id % AGENT_HAIR_MATERIALS.length];
   const statusColor =
     agent.status === "learning"
       ? "#0ea5e9"
@@ -171,6 +173,14 @@ function AgentFigure({
         document.body.style.cursor = "auto";
       }}
     >
+      {/* Contact shadow disc */}
+      <mesh
+        rotation={[-Math.PI / 2, 0, 0]}
+        position={[0, 0.02, 0]}
+        geometry={SHARED_GEOMETRIES.agentShadowDisc}
+        material={SHARED_MATERIALS.contactShadow}
+      />
+
       {/* Ground selection / status halo */}
       <mesh
         rotation={[-Math.PI / 2, 0, 0]}
@@ -203,12 +213,17 @@ function AgentFigure({
           />
         </group>
 
-        {/* Torso (department jacket color) */}
+        {/* Torso (department jacket color) + crisp collar */}
         <mesh
           geometry={SHARED_GEOMETRIES.agentTorso}
           material={jacketMat}
           position={[0, 0.68, 0]}
           castShadow
+        />
+        <mesh
+          geometry={SHARED_GEOMETRIES.agentCollar}
+          material={SHARED_MATERIALS.agentCollar}
+          position={[0, 0.93, 0]}
         />
 
         {/* Arms */}
@@ -227,7 +242,7 @@ function AgentFigure({
           />
         </group>
 
-        {/* Head & hair */}
+        {/* Head & varied natural hair */}
         <mesh
           geometry={SHARED_GEOMETRIES.agentHead}
           material={SHARED_MATERIALS.agentSkin}
@@ -236,7 +251,7 @@ function AgentFigure({
         />
         <mesh
           geometry={SHARED_GEOMETRIES.agentHairCap}
-          material={SHARED_MATERIALS.agentHair}
+          material={hairMat}
           position={[0, 1.14, -0.02]}
         />
       </group>

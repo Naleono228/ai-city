@@ -128,10 +128,8 @@ export default function MessengerPanel({
                         {isMayor ? `👑 ${msg.sender_name}` : msg.sender_name}
                       </span>
                     )}
-                    {(msg.origin === "telegram" || msg.origin === "discord") && (
-                      <span className="origin-badge">
-                        {msg.origin === "telegram" ? "📱 TG" : "💬 DC"}
-                      </span>
+                    {msg.origin === "telegram" && (
+                      <span className="origin-badge">📱 TG</span>
                     )}
                   </span>
                   <span className="chat-channel-tag">{msg.channel}</span>

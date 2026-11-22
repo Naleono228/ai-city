@@ -1,5 +1,5 @@
 """FastAPI server for Parisian AI City with live web search, memory, Mayor evolution,
-scheduled missions, XP leveling, and two-way Telegram/Discord integration.
+scheduled missions, XP leveling, and two-way Telegram integration.
 """
 
 from __future__ import annotations
@@ -20,9 +20,10 @@ engine = AICityEngine()
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
-    """Initialize SQLite schema/seed data, check Git repo, and manage background loops."""
+    """Initialize SQLite schema/seed data, load saved Telegram chat_id, and manage background loops."""
     await init_db()
     await seed_db()
+    await engine.integrations.load_persisted_chat_id()
     engine.start()
     try:
         yield
@@ -32,8 +33,8 @@ async def lifespan(_app: FastAPI):
 
 app = FastAPI(
     title="AI City Paris API",
-    description="Мультиагентная система с доступом к интернету, памятью, ИИ-Мэром и Telegram/Discord",
-    version="3.0.0",
+    description="Мультиагентная система с доступом к интернету, памятью, ИИ-Мэром и Telegram",
+    version="3.1.0",
     lifespan=lifespan,
 )
 
@@ -355,9 +356,7 @@ async def run_schedule(schedule_id: int) -> dict[str, Any]:
 
 @app.post("/api/integrations/incoming", status_code=201)
 async def incoming_external_command(payload: IncomingExternalRequest) -> dict[str, Any]:
-    """Receive or simulate an external command from Telegram or Discord."""
-    origin = payload.origin.lower().strip()
-    if origin not in ("telegram", "discord"):
-        origin = "telegram"
+    """Receive or simulate an external command from Telegram."""
+    origin = "telegram"
     reply = await engine._handle_remote_command(origin, payload.text.strip())
     return {"ok": True, "origin": origin, "reply": reply}

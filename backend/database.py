@@ -257,7 +257,7 @@ MESSAGES_SEED = [
     (
         "#кафе",
         "Бариста-17",
-        "Эспрессо и круассаны готовы! На террасе Кафе обсуждаем идеи и подключаем Telegram/Discord.",
+        "Эспрессо и круассаны готовы! На террасе Кафе обсуждаем идеи и подключаем Telegram-бота @naokiagentsbot.",
     ),
 ]
 
@@ -390,6 +390,11 @@ async def init_db() -> None:
                 enabled INTEGER NOT NULL DEFAULT 1,
                 last_run_at TEXT
             );
+
+            CREATE TABLE IF NOT EXISTS settings (
+                key TEXT PRIMARY KEY,
+                value TEXT NOT NULL
+            );
             """
         )
 
@@ -403,6 +408,26 @@ async def init_db() -> None:
         await _ensure_column(db, "messages", "sources_json", "TEXT NOT NULL DEFAULT '[]'")
         await _ensure_column(db, "messages", "origin", "TEXT NOT NULL DEFAULT 'city'")
         await _ensure_column(db, "messages", "evolution_id", "INTEGER")
+        await db.commit()
+
+
+async def get_setting(key: str) -> str | None:
+    """Read a persisted key-value setting from SQLite."""
+    async with get_db() as db:
+        row = await (await db.execute("SELECT value FROM settings WHERE key = ?", (key,))).fetchone()
+        return str(row["value"]) if row else None
+
+
+async def set_setting(key: str, value: str) -> None:
+    """Upsert a persisted key-value setting in SQLite."""
+    async with get_db() as db:
+        await db.execute(
+            """
+            INSERT INTO settings (key, value) VALUES (?, ?)
+            ON CONFLICT(key) DO UPDATE SET value = excluded.value
+            """,
+            (key, value),
+        )
         await db.commit()
 
 

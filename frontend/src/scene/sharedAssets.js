@@ -22,7 +22,7 @@ function createParquetTexture() {
       const tone = tones[((x / plankW + y / plankH) | 0) % tones.length];
       ctx.fillStyle = tone;
       ctx.fillRect((x + offset) % 256, y, plankW - 1, plankH - 1);
-      ctx.strokeStyle = "rgba(110, 72, 36, 0.28)";
+      ctx.strokeStyle = "rgba(110, 72, 36, 0.25)";
       ctx.lineWidth = 1;
       ctx.strokeRect((x + offset) % 256, y, plankW - 1, plankH - 1);
     }
@@ -37,12 +37,228 @@ function createParquetTexture() {
   return tex;
 }
 
+/**
+ * Warm Parisian ashlar limestone block texture.
+ */
+function createLimestoneTexture() {
+  const canvas = document.createElement("canvas");
+  canvas.width = 256;
+  canvas.height = 256;
+  const ctx = canvas.getContext("2d");
+
+  ctx.fillStyle = "#f4ecdb";
+  ctx.fillRect(0, 0, 256, 256);
+
+  const tones = ["#f5eedf", "#efe5d2", "#f7f0e2", "#ebe0cb"];
+  const rowH = 32;
+  const colW = 64;
+  for (let r = 0; r < 8; r += 1) {
+    const shift = (r % 2) * (colW / 2);
+    for (let c = -1; c < 5; c += 1) {
+      ctx.fillStyle = tones[(r * 3 + c + 4) % tones.length];
+      ctx.fillRect(c * colW + shift + 1, r * rowH + 1, colW - 2, rowH - 2);
+    }
+    ctx.fillStyle = "rgba(166, 149, 122, 0.28)";
+    ctx.fillRect(0, r * rowH, 256, 1.5);
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(2, 1.5);
+  tex.anisotropy = 4;
+  return tex;
+}
+
+/**
+ * Standing-seam dark Parisian zinc/slate mansard roof texture.
+ */
+function createMansardRoofTexture() {
+  const canvas = document.createElement("canvas");
+  canvas.width = 256;
+  canvas.height = 256;
+  const ctx = canvas.getContext("2d");
+
+  const grad = ctx.createLinearGradient(0, 0, 0, 256);
+  grad.addColorStop(0, "#465264");
+  grad.addColorStop(1, "#333d4b");
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, 256, 256);
+
+  for (let x = 0; x < 256; x += 16) {
+    ctx.fillStyle = "rgba(15, 23, 42, 0.35)";
+    ctx.fillRect(x, 0, 2, 256);
+    ctx.fillStyle = "rgba(148, 163, 184, 0.16)";
+    ctx.fillRect(x + 2, 0, 1, 256);
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(3, 1);
+  tex.anisotropy = 4;
+  return tex;
+}
+
+/**
+ * Detailed Haussmannian background skyline facade (windows, cornices, Juliet balconies).
+ */
+function createSkylineFacadeTexture() {
+  const canvas = document.createElement("canvas");
+  canvas.width = 256;
+  canvas.height = 256;
+  const ctx = canvas.getContext("2d");
+
+  ctx.fillStyle = "#f1e7d4";
+  ctx.fillRect(0, 0, 256, 256);
+
+  // Subtle vertical pilasters
+  ctx.fillStyle = "rgba(255, 250, 240, 0.5)";
+  for (let x = 0; x < 256; x += 64) {
+    ctx.fillRect(x, 0, 8, 256);
+  }
+
+  // 4 floors of Parisian windows + cornices
+  for (let floor = 0; floor < 4; floor += 1) {
+    const y = floor * 60 + 14;
+    // Stone floor cornice
+    ctx.fillStyle = "#dfd2b9";
+    ctx.fillRect(0, floor * 60 + 4, 256, 4);
+
+    for (let col = 0; col < 4; col += 1) {
+      const wx = col * 64 + 18;
+      // Cream window frame
+      ctx.fillStyle = "#fbf6ea";
+      ctx.fillRect(wx - 3, y - 3, 34, 44);
+      // Sky-tinted reflective glass
+      const glassGrad = ctx.createLinearGradient(wx, y, wx, y + 38);
+      glassGrad.addColorStop(0, "#7ab8e3");
+      glassGrad.addColorStop(1, "#4d7fa6");
+      ctx.fillStyle = glassGrad;
+      ctx.fillRect(wx, y, 28, 38);
+      // Center French window mullion
+      ctx.fillStyle = "#f6efe0";
+      ctx.fillRect(wx + 13, y, 2, 38);
+      ctx.fillRect(wx, y + 18, 28, 2);
+      // Wrought-iron Juliet balcony rail
+      ctx.fillStyle = "#2b3544";
+      ctx.fillRect(wx - 3, y + 29, 34, 2);
+      ctx.fillRect(wx - 3, y + 36, 34, 2);
+      for (let bx = wx; bx < wx + 30; bx += 6) {
+        ctx.fillRect(bx, y + 29, 2, 9);
+      }
+    }
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
+  return tex;
+}
+
+/**
+ * Sunlit Parisian boulevard cobblestone / paving grain texture.
+ */
+function createCobblestoneTexture() {
+  const canvas = document.createElement("canvas");
+  canvas.width = 256;
+  canvas.height = 256;
+  const ctx = canvas.getContext("2d");
+
+  ctx.fillStyle = "#cbc3b5";
+  ctx.fillRect(0, 0, 256, 256);
+
+  const shades = ["#c8c0b2", "#d3cbbd", "#c0b8aa", "#cec6b8"];
+  for (let y = 0; y < 256; y += 16) {
+    const shift = ((y / 16) % 2) * 12;
+    for (let x = -16; x < 256; x += 24) {
+      ctx.fillStyle = shades[((x + y) / 8 + 16) % shades.length | 0];
+      ctx.fillRect(x + shift + 1, y + 1, 22, 14);
+    }
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(16, 2);
+  tex.anisotropy = 4;
+  return tex;
+}
+
+/**
+ * Manicured French garden lawn stripes texture.
+ */
+function createParkGrassTexture() {
+  const canvas = document.createElement("canvas");
+  canvas.width = 256;
+  canvas.height = 256;
+  const ctx = canvas.getContext("2d");
+
+  for (let x = 0; x < 256; x += 32) {
+    ctx.fillStyle = (x / 32) % 2 === 0 ? "#77be5d" : "#6db354";
+    ctx.fillRect(x, 0, 32, 256);
+  }
+  ctx.fillStyle = "rgba(255, 255, 255, 0.05)";
+  for (let i = 0; i < 180; i += 1) {
+    ctx.fillRect((i * 73) % 256, (i * 137) % 256, 3, 3);
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(3, 3);
+  tex.anisotropy = 4;
+  return tex;
+}
+
+/**
+ * Shimmering sunlit River Seine water texture (offset animated in ParisEnvironment).
+ */
+function createSeineWaterTexture() {
+  const canvas = document.createElement("canvas");
+  canvas.width = 256;
+  canvas.height = 128;
+  const ctx = canvas.getContext("2d");
+
+  const grad = ctx.createLinearGradient(0, 0, 0, 128);
+  grad.addColorStop(0, "#2f89ba");
+  grad.addColorStop(0.5, "#42a4d5");
+  grad.addColorStop(1, "#2f89ba");
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, 256, 128);
+
+  ctx.fillStyle = "rgba(224, 247, 255, 0.24)";
+  for (let i = 0; i < 42; i += 1) {
+    const rx = (i * 59) % 240;
+    const ry = (i * 31) % 120;
+    ctx.fillRect(rx, ry, 24 + (i % 3) * 10, 2);
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(14, 1);
+  tex.anisotropy = 4;
+  return tex;
+}
+
 const parquetTexture = createParquetTexture();
+const limestoneTexture = createLimestoneTexture();
+const mansardRoofTexture = createMansardRoofTexture();
+const skylineFacadeTexture = createSkylineFacadeTexture();
+const cobblestoneTexture = createCobblestoneTexture();
+const parkGrassTexture = createParkGrassTexture();
+export const seineWaterTexture = createSeineWaterTexture();
 
 export const SHARED_MATERIALS = {
   limestoneWall: new THREE.MeshStandardMaterial({
-    color: "#f3ead8",
-    roughness: 0.84,
+    map: limestoneTexture,
+    roughness: 0.82,
     metalness: 0.04,
   }),
   limestoneLower: new THREE.MeshStandardMaterial({
@@ -56,9 +272,24 @@ export const SHARED_MATERIALS = {
     metalness: 0.05,
   }),
   mansardRoof: new THREE.MeshStandardMaterial({
-    color: "#3b4554",
-    roughness: 0.58,
-    metalness: 0.22,
+    map: mansardRoofTexture,
+    roughness: 0.56,
+    metalness: 0.24,
+  }),
+  skylineFacade: new THREE.MeshStandardMaterial({
+    map: skylineFacadeTexture,
+    roughness: 0.84,
+    metalness: 0.06,
+  }),
+  cobblestone: new THREE.MeshStandardMaterial({
+    map: cobblestoneTexture,
+    roughness: 0.9,
+    metalness: 0.02,
+  }),
+  parkGrass: new THREE.MeshStandardMaterial({
+    map: parkGrassTexture,
+    roughness: 0.92,
+    metalness: 0.0,
   }),
   wroughtIron: new THREE.MeshStandardMaterial({
     color: "#27303d",
@@ -66,9 +297,9 @@ export const SHARED_MATERIALS = {
     metalness: 0.65,
   }),
   windowGlass: new THREE.MeshStandardMaterial({
-    color: "#8cc4ea",
-    roughness: 0.18,
-    metalness: 0.35,
+    color: "#7ec0ee",
+    roughness: 0.14,
+    metalness: 0.42,
   }),
   parquetFloor: new THREE.MeshStandardMaterial({
     map: parquetTexture,
@@ -120,17 +351,57 @@ export const SHARED_MATERIALS = {
     roughness: 0.65,
     metalness: 0.02,
   }),
-  agentShoes: new THREE.MeshStandardMaterial({
-    color: "#1e293b",
-    roughness: 0.6,
-    metalness: 0.15,
+  agentCollar: new THREE.MeshStandardMaterial({
+    color: "#f8fafc",
+    roughness: 0.65,
   }),
-  agentHair: new THREE.MeshStandardMaterial({
-    color: "#2c1e16",
-    roughness: 0.75,
-    metalness: 0.05,
+  contactShadow: new THREE.MeshBasicMaterial({
+    color: "#0f172a",
+    transparent: true,
+    opacity: 0.18,
+    depthWrite: false,
   }),
 };
+
+export const AGENT_HAIR_MATERIALS = [
+  "#2b1d14",
+  "#5a3b26",
+  "#a97942",
+  "#1f2937",
+  "#7c3f2c",
+].map(
+  (color) =>
+    new THREE.MeshStandardMaterial({
+      color,
+      roughness: 0.75,
+      metalness: 0.05,
+    })
+);
+
+const awningMaterialCache = new Map();
+export function getAwningMaterial(color) {
+  if (!awningMaterialCache.has(color)) {
+    const canvas = document.createElement("canvas");
+    canvas.width = 128;
+    canvas.height = 64;
+    const ctx = canvas.getContext("2d");
+    for (let x = 0; x < 128; x += 16) {
+      ctx.fillStyle = (x / 16) % 2 === 0 ? color : "#fffaf0";
+      ctx.fillRect(x, 0, 16, 64);
+    }
+    const tex = new THREE.CanvasTexture(canvas);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    tex.anisotropy = 4;
+    awningMaterialCache.set(
+      color,
+      new THREE.MeshStandardMaterial({
+        map: tex,
+        roughness: 0.65,
+      })
+    );
+  }
+  return awningMaterialCache.get(color);
+}
 
 const monitorMaterialCache = new Map();
 export function getMonitorMaterial(color) {
@@ -165,7 +436,6 @@ export function getAgentJacketMaterial(color) {
 }
 
 export const SHARED_GEOMETRIES = {
-  // Furniture
   deskTop: new THREE.BoxGeometry(1.75, 0.08, 0.88),
   deskLeg: new THREE.BoxGeometry(0.08, 0.66, 0.08),
   monitorScreen: new THREE.BoxGeometry(0.84, 0.48, 0.05),
@@ -175,12 +445,13 @@ export const SHARED_GEOMETRIES = {
   cafeTableTop: new THREE.CylinderGeometry(0.65, 0.65, 0.07, 16),
   cafeTablePedestal: new THREE.CylinderGeometry(0.07, 0.24, 0.68, 10),
   coffeeCup: new THREE.CylinderGeometry(0.06, 0.045, 0.09, 10),
-  // Agent parts
   agentTorso: new THREE.BoxGeometry(0.42, 0.54, 0.26),
+  agentCollar: new THREE.BoxGeometry(0.24, 0.08, 0.28),
   agentHead: new THREE.SphereGeometry(0.18, 12, 12),
   agentHairCap: new THREE.SphereGeometry(0.19, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.55),
   agentLeg: new THREE.CapsuleGeometry(0.075, 0.3, 4, 8),
   agentArm: new THREE.CapsuleGeometry(0.055, 0.26, 4, 8),
   agentBadge: new THREE.OctahedronGeometry(0.11, 0),
   agentHalo: new THREE.RingGeometry(0.32, 0.42, 20),
+  agentShadowDisc: new THREE.CircleGeometry(0.28, 14),
 };
