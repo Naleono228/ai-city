@@ -1,4 +1,7 @@
 {
-  "version": 1,
-  "upgrades": []
+  "version": 2,
+  "upgrades": [
+    "flowerbeds"
+  ],
+  "last_updated": "2026-11-23 00:21:48"
 }
