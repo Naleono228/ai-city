@@ -1085,7 +1085,7 @@ class AICityEngine:
                 kw in low for kw in ("исправь", "учти,", "всегда ", "не делай", "поправка")
             )
             if is_correction:
-                insight_text = (rule_match.group(2) if rule_match else trimmed).strip()[:240]
+                insight_text = (rule_match.group(1) if rule_match else trimmed).strip()[:240]
                 dept_name = CHANNEL_TO_BUILDING.get(clean_channel) or self._infer_department_name(insight_text)
                 academy_agent = await (
                     await db.execute(
