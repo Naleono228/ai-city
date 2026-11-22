@@ -29,10 +29,11 @@ export function CameraController({
   const userDraggingRef = useRef(false);
   const hasMountedRef = useRef(false);
 
-  // Cancel any automated camera flight immediately when user interacts with mouse/touch/wheel
+  // Enforce touch-action: none and cancel any automated camera flight on mouse/touch/wheel
   useEffect(() => {
     const dom = gl.domElement;
     if (!dom) return undefined;
+    dom.style.touchAction = "none";
     const cancelFlight = () => {
       transitioningRef.current = false;
     };
