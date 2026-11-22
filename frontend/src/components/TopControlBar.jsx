@@ -12,6 +12,7 @@ export default function TopControlBar({
   evolutions = [],
   evolutionQuota = {},
   schedules = [],
+  models = {},
   integrations = {},
   simulation = { speed: 1, paused: false },
   viewMode,
@@ -45,7 +46,13 @@ export default function TopControlBar({
           <div className="brand-texts">
             <span className="brand-title">AI City • Paris</span>
             <span className="brand-sub">
-              {error ? "Нет связи" : integrations?.openai_configured ? "Web + OpenAI" : "Web Search Live"}
+              {error
+                ? "Нет связи"
+                : models?.provider === "openai"
+                  ? "Web + OpenAI"
+                  : models?.provider === "agy"
+                    ? "Web + 3-Tier LLM"
+                    : "Web Search Live"}
             </span>
           </div>
         </div>
@@ -282,14 +289,14 @@ export default function TopControlBar({
 
               <div className="integrations-status-box">
                 <div>
-                  <strong>Интеграции (.env):</strong>
+                  <strong>Интеграции и модели (.env):</strong>
                 </div>
                 <div className="integration-pills">
                   <span className="int-pill ok">Веб-поиск: {integrations.web_search || "live-open-web"}</span>
-                  <span className={`int-pill ${integrations.openai_configured ? "ok" : "warn"}`}>
-                    OpenAI: {integrations.openai_configured ? "Подключён" : "Синтез (нет ключа)"}
+                  <span className={`int-pill ${models?.provider && models.provider !== "none" ? "ok" : "warn"}`}>
+                    Провайдер: {models?.provider || (integrations.openai_configured ? "openai" : "fallback")}
                   </span>
-                  <span className={`int-pill ${integrations.telegram_ready ? "ok" : integrations.telegram_bot_configured ? "warn" : "warn"}`}>
+                  <span className={`int-pill ${integrations.telegram_ready ? "ok" : "warn"}`}>
                     Telegram ({integrations.telegram_bot_username || "@naokiagentsbot"}):{" "}
                     {integrations.telegram_ready
                       ? `Подключён (@${integrations.telegram_admin_username || "naokillenoo"})`
@@ -297,6 +304,11 @@ export default function TopControlBar({
                         ? `Ждёт /start от @${integrations.telegram_admin_username || "naokillenoo"}`
                         : "Не задан токен"}
                   </span>
+                </div>
+                <div className="models-tier-list">
+                  <span>💬 Chat/Router: <code>{models?.chat_model || "gemini-4-hydrogen-low"}</code></span>
+                  <span>🛠 Quarter Task: <code>{models?.task_model || "gemini-4-neon-xhigh"}</code></span>
+                  <span>🧬 Code Fix (/fix): <code>{models?.code_fix_model || "gemini-4-hydrogen-high"}</code></span>
                 </div>
               </div>
             </div>

@@ -36,6 +36,7 @@ body,
   position: relative;
   width: 100vw;
   height: 100vh;
+  height: 100dvh;
   overflow: hidden;
   background: linear-gradient(180deg, #9ad0f8 0%, #dceefb 100%);
 }
@@ -44,6 +45,14 @@ body,
   position: absolute;
   inset: 0;
   z-index: 1;
+  touch-action: none;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+.canvas-layer canvas {
+  touch-action: none;
+  display: block;
 }
 
 .canvas-fallback {
@@ -835,4 +844,124 @@ body,
   font-weight: 600;
   box-shadow: 0 10px 25px rgba(15, 23, 42, 0.25);
   max-width: min(440px, 85vw);
+}
+
+.models-tier-list {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  margin-top: 2px;
+  font-size: 10.5px;
+  color: var(--text-dark);
+}
+
+.models-tier-list code {
+  background: rgba(255, 255, 255, 0.85);
+  padding: 1px 5px;
+  border-radius: 5px;
+  font-size: 10px;
+  border: 1px solid rgba(148, 163, 184, 0.35);
+}
+
+@media (max-width: 900px) {
+  .top-hud-wrap {
+    top: max(6px, env(safe-area-inset-top));
+    left: 8px;
+    right: 8px;
+    gap: 6px;
+  }
+
+  .top-control-bar {
+    gap: 4px;
+    padding: 5px 7px;
+  }
+
+  .nav-buildings-group {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    max-width: 100%;
+    scrollbar-width: none;
+    -webkit-overflow-scrolling: touch;
+    padding-bottom: 1px;
+  }
+
+  .nav-buildings-group::-webkit-scrollbar,
+  .channel-tabs::-webkit-scrollbar,
+  .sim-controls-group::-webkit-scrollbar {
+    display: none;
+  }
+
+  .sim-controls-group {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    max-width: 100%;
+    gap: 4px;
+    scrollbar-width: none;
+  }
+
+  .messenger-panel {
+    top: auto;
+    left: 8px;
+    right: 8px;
+    bottom: max(8px, env(safe-area-inset-bottom));
+    width: auto;
+    height: 48vh;
+    max-height: 48dvh;
+    padding: 10px;
+    border-radius: 16px;
+  }
+
+  .messenger-sub {
+    display: none;
+  }
+
+  .channel-tabs {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+    margin-bottom: 8px;
+    padding-bottom: 2px;
+  }
+
+  .channel-pill {
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+
+  .lessons-popover {
+    width: calc(100vw - 16px);
+    max-height: 62dvh;
+    overflow-y: auto;
+  }
+
+  .exit-bar {
+    bottom: max(10px, env(safe-area-inset-bottom));
+    width: calc(100vw - 16px);
+    justify-content: space-between;
+    gap: 8px;
+  }
+
+  .toast-banner {
+    left: 8px;
+    right: 8px;
+    bottom: max(10px, env(safe-area-inset-bottom));
+    max-width: none;
+  }
+}
+
+@media (max-width: 600px) {
+  .brand-sub,
+  .fps-chip {
+    display: none;
+  }
+
+  .counter-lbl {
+    font-size: 10px;
+  }
+
+  .ctrl-btn {
+    padding: 4px 6px;
+    font-size: 10.5px;
+  }
 }

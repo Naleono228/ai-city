@@ -50,6 +50,7 @@ export default function App() {
     evolutions: [],
     evolution_quota: {},
     schedules: [],
+    models: {},
     integrations: {},
     logs: [],
   });
@@ -57,7 +58,9 @@ export default function App() {
   const [viewMode, setViewMode] = useState({ type: "city", nonce: 0 });
   const [selectedAgentId, setSelectedAgentId] = useState(null);
   const [showBubbles, setShowBubbles] = useState(true);
-  const [isMessengerOpen, setIsMessengerOpen] = useState(true);
+  const [isMessengerOpen, setIsMessengerOpen] = useState(() =>
+    typeof window !== "undefined" ? window.innerWidth > 900 : true
+  );
   const [isEvolving, setIsEvolving] = useState(false);
   const [toast, setToast] = useState("");
   const [activeBubbles, setActiveBubbles] = useState([]);
@@ -363,6 +366,7 @@ export default function App() {
         evolutions={cityState.evolutions}
         evolutionQuota={cityState.evolution_quota}
         schedules={cityState.schedules}
+        models={cityState.models}
         integrations={cityState.integrations}
         simulation={cityState.simulation}
         viewMode={viewMode}

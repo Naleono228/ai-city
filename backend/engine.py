@@ -1,5 +1,5 @@
 """Asynchronous multi-agent orchestration engine with live web search, relevant memory,
-Chief AI Mayor Git self-evolution, mission scheduler, XP leveling, and Telegram/Discord bridges.
+Chief AI Mayor Git self-evolution, smart Telegram intent routing, 3-tier models, and XP leveling.
 """
 
 from __future__ import annotations
@@ -16,12 +16,12 @@ from typing import Any
 
 import aiosqlite
 from dotenv import load_dotenv
-import httpx
 
 from code_analyzer import analyze_project_code
-from database import get_db
+from database import append_mayor_dialog, get_db, get_recent_mayor_dialog
 from evolution import EvolutionManager
 from integrations import IntegrationsManager
+from llm_client import TieredLLMClient, extract_json_object
 from web_tools import research_topic
 
 logger = logging.getLogger("ai_city.engine")
@@ -260,9 +260,7 @@ class AICityEngine:
 
     def __init__(self) -> None:
         load_dotenv(ENV_PATH)
-        self.api_key: str = os.getenv("OPENAI_API_KEY", "").strip()
-        self.base_url: str = os.getenv("OPENAI_BASE_URL", "https://api.openai.com/v1").strip().rstrip("/")
-        self.model: str = os.getenv("OPENAI_MODEL", "gpt-4o-mini").strip() or "gpt-4o-mini"
+        self.llm = TieredLLMClient()
         try:
             self.tick_seconds: float = max(1.0, float(os.getenv("ENGINE_TICK_SECONDS", "5")))
         except ValueError:
@@ -286,12 +284,19 @@ class AICityEngine:
         self.evolution = EvolutionManager()
         self.integrations = IntegrationsManager()
 
-        mode_label = f"OpenAI API ({self.model})" if self.api_key else "Живой поиск + синтез"
+        if self.llm.active_provider != "none":
+            mode_label = (
+                f"3-Tier {self.llm.active_provider} "
+                f"({self.llm.chat_model} / {self.llm.task_model} / {self.llm.code_fix_model})"
+            )
+        else:
+            mode_label = "Живой поиск + синтез"
         self.add_log("system", f"AI City Paris запущен. Режим: {mode_label}.", agent="Система", building="Академия")
 
     @property
     def mode(self) -> str:
-        return "openai" if self.api_key else "live-web"
+        provider = self.llm.active_provider
+        return provider if provider != "none" else "live-web"
 
     def set_controls(self, speed: float | None = None, paused: bool | None = None) -> None:
         if speed is not None and speed in (1.0, 2.0, 4.0):
@@ -329,7 +334,11 @@ class AICityEngine:
             self._task = asyncio.create_task(self.run_forever(), name="ai-city-engine")
 
         self.integrations.start_polling(
-            on_command=self._handle_remote_command,
+            on_smart_message=self.handle_telegram_smart_message,
+            on_force_task=self.handle_force_task,
+            on_force_fix=self.trigger_code_fix,
+            on_rule=self._handle_remote_rule,
+            on_digest=self._handle_remote_digest,
             on_rollback=self._handle_remote_rollback,
             on_status=self._handle_remote_status,
             on_evolve=self._handle_remote_evolve,
@@ -440,35 +449,6 @@ class AICityEngine:
             "=== Релевантные выученные правила из Академии (учитывай обязательно) ===\n"
             f"{lessons_block}"
         )
-
-    async def _call_llm(self, system_prompt: str, user_prompt: str) -> str | None:
-        if not self.api_key:
-            return None
-
-        url = f"{self.base_url}/chat/completions"
-        headers = {
-            "Authorization": f"Bearer {self.api_key}",
-            "Content-Type": "application/json",
-        }
-        payload = {
-            "model": self.model,
-            "temperature": 0.35,
-            "max_tokens": 340,
-            "messages": [
-                {"role": "system", "content": system_prompt},
-                {"role": "user", "content": user_prompt},
-            ],
-        }
-        try:
-            async with httpx.AsyncClient(timeout=20.0) as client:
-                resp = await client.post(url, headers=headers, json=payload)
-                resp.raise_for_status()
-                data = resp.json()
-            content = data["choices"][0]["message"]["content"]
-            return content.strip() if content else None
-        except Exception as exc:
-            logger.warning("OpenAI call failed, falling back: %s", exc)
-            return None
 
     def _is_code_audit_task(self, title: str, building_name: str) -> bool:
         low = title.lower()
@@ -617,17 +597,29 @@ class AICityEngine:
         recent_cur = await db.execute("SELECT insight FROM lessons ORDER BY id DESC LIMIT 10")
         recent_insights = {r["insight"] for r in await recent_cur.fetchall()}
 
+        # Pick critics first, then run TASK_MODEL critic calls concurrently before writing to SQLite
+        prepared_reviews: list[tuple[dict[str, Any], dict[str, Any]]] = []
         for task in review_tasks:
             critic = await self._pick_critic(db, task["exec_id"])
-            llm_reply = await self._call_llm(
+            prepared_reviews.append((task, critic))
+
+        async def _eval_critic(item: tuple[dict[str, Any], dict[str, Any]]) -> tuple[dict[str, Any], dict[str, Any], str | None]:
+            task, critic = item
+            llm_reply = await self.llm.complete(
+                "task",
                 critic["system_prompt"],
                 (
                     f"Задача: {task['title']}\nИсполнитель ({task['building_name']}): {task['exec_name']}\n"
-                    f"Результат:\n{task['result'] or ''}\n\n"
+                    f"Результат:\n{(task['result'] or '')[:1400]}\n\n"
                     "Дай краткий вердикт и 1 правило:\nВЕРДИКТ: ...\nУРОК: ..."
                 ),
+                max_tokens=280,
             )
+            return task, critic, llm_reply
 
+        evaluated = await asyncio.gather(*(_eval_critic(it) for it in prepared_reviews))
+
+        for task, critic, llm_reply in evaluated:
             verdict_text = ""
             lesson_insight = ""
             if llm_reply:
@@ -750,9 +742,11 @@ class AICityEngine:
             sources: list[dict[str, str]] = []
             if self._is_code_audit_task(task["title"], task["building_name"]):
                 audit = await asyncio.to_thread(analyze_project_code)
-                llm_res = await self._call_llm(
+                llm_res = await self.llm.complete(
+                    "task",
                     full_prompt,
                     f"Задача: {task['title']}\nРезультаты статического анализа кода:\n{json.dumps(audit, ensure_ascii=False)[:1800]}\nСформулируй краткий отчет (2-3 предложения).",
+                    max_tokens=340,
                 )
                 result_text = llm_res or self._synthesize_code_report(audit, task["title"])
             else:
@@ -762,13 +756,15 @@ class AICityEngine:
                     for s in research.get("sources", [])
                     if s.get("url")
                 ]
-                llm_res = await self._call_llm(
+                llm_res = await self.llm.complete(
+                    "task",
                     full_prompt,
                     (
                         f"Задача: «{task['title']}».\n"
-                        f"Реальные найденные материалы из сети:\n{research.get('context_text', '')}\n\n"
+                        f"Реальные найденные материалы из сети:\n{research.get('context_text', '')[:2600]}\n\n"
                         "Сформулируй полезную выжимку в 2-3 предложениях на русском языке с опорой на источники и правила Академии."
                     ),
+                    max_tokens=360,
                 )
                 result_text = llm_res or self._synthesize_web_report(
                     agent_dict, task["building_name"], task["title"], research, lessons
@@ -1006,41 +1002,67 @@ class AICityEngine:
                     sender_role=visitor["role"],
                 )
 
+    async def _publish_mayor_report(self, report: dict[str, Any], label: str) -> None:
+        """Persist Mayor evolution or /fix report into 3D Messenger and notify Telegram admin."""
+        if report.get("status") not in ("merged", "rejected_build", "rejected_mayor", "auto_rolled_back"):
+            return
+        rollback_note = (
+            f"Можно откатить к коммиту {report.get('prev_commit')}."
+            if report.get("can_rollback")
+            else "Ветка отклонена / откат уже применён."
+        )
+        msg_text = (
+            f"{label} «{report['title']}» ({report['status']}): "
+            f"{report.get('summary', '')} {report.get('mayor_verdict', '')} {rollback_note}"
+        ).strip()
+        async with get_db() as db:
+            await self._post_message(
+                db,
+                "#разработка",
+                msg_text,
+                agent_id=None,
+                sender_name="Главный ИИ-Мэр",
+                sender_role="Supervisor",
+                origin="mayor",
+                evolution_id=report.get("id"),
+            )
+            await db.commit()
+        self.add_log(
+            "evolution",
+            f"Главный ИИ-Мэр: {report['title']} ({report['status']}).",
+            agent="Главный ИИ-Мэр",
+            building="Разработка",
+        )
+        asyncio.create_task(self.integrations.notify_mayor_evolution(report))
+
     async def trigger_evolution(self, trigger_type: str = "manual") -> dict[str, Any]:
         """Run one Chief AI Mayor safe Git-branch evolution cycle."""
         async with get_db() as db:
             report = await self.evolution.run_evolution_cycle(
-                db, trigger_type=trigger_type, llm_fn=self._call_llm
+                db, trigger_type=trigger_type, llm_complete_fn=self.llm.complete
             )
-            if report.get("status") in ("merged", "rejected_build", "rejected_mayor", "auto_rolled_back"):
-                rollback_note = (
-                    f"Можно откатить к коммиту {report.get('prev_commit')}."
-                    if report.get("can_rollback")
-                    else "Ветка отклонена / откат уже применён."
-                )
-                msg_text = (
-                    f"Обновление «{report['title']}» ({report['status']}): "
-                    f"{report.get('summary', '')} {report.get('mayor_verdict', '')} {rollback_note}"
-                ).strip()
-                await self._post_message(
-                    db,
-                    "#разработка",
-                    msg_text,
-                    agent_id=None,
-                    sender_name="Главный ИИ-Мэр",
-                    sender_role="Supervisor",
-                    origin="mayor",
-                    evolution_id=report.get("id"),
-                )
-                await db.commit()
-                self.add_log(
-                    "evolution",
-                    f"Главный ИИ-Мэр: {report['title']} ({report['status']}).",
-                    agent="Главный ИИ-Мэр",
-                    building="Разработка",
-                )
-                asyncio.create_task(self.integrations.notify_mayor_evolution(report))
-            return report
+        await self._publish_mayor_report(report, "Обновление")
+        return report
+
+    async def trigger_code_fix(self, instruction: str) -> dict[str, Any]:
+        """Apply targeted /fix code edits in an isolated Git worktree reviewed by Chief AI Mayor."""
+        async with get_db() as db:
+            report = await self.evolution.run_code_fix_cycle(
+                db, instruction=instruction, llm_complete_fn=self.llm.complete
+            )
+        await self._publish_mayor_report(report, "Правка (/fix)")
+        return report
+
+    async def _run_code_fix_bg(self, instruction: str) -> None:
+        try:
+            report = await self.trigger_code_fix(instruction)
+            if report.get("status") in ("error", "skipped_limit") and self.integrations.telegram_ready:
+                msg = report.get("message") or "Не удалось выполнить правку кода."
+                await self.integrations.send_telegram(f"⚠️ {msg}")
+        except Exception as exc:
+            logger.exception("Background code_fix failed: %s", exc)
+            if self.integrations.telegram_ready:
+                await self.integrations.send_telegram(f"⚠️ Ошибка при правке кода: {exc}")
 
     async def rollback_evolution(self, evolution_id: int | None = None) -> dict[str, Any]:
         """Roll back an approved Mayor evolution to its saved previous commit."""
@@ -1061,9 +1083,13 @@ class AICityEngine:
             return res
 
     async def handle_user_chat(
-        self, channel: str, text: str, origin: str = "city"
+        self,
+        channel: str,
+        text: str,
+        origin: str = "city",
+        force_task: bool = False,
     ) -> dict[str, Any]:
-        """Process a user message/correction/command from City UI, Telegram, or Discord."""
+        """Process a user message/correction/command from City UI or Telegram."""
         clean_channel = channel if channel in (*CHANNEL_TO_BUILDING.keys(), "#все") else "#все"
         trimmed = text.strip()
         low = trimmed.lower()
@@ -1079,10 +1105,10 @@ class AICityEngine:
                 origin=origin,
             )
 
-            # Check if message is a user correction or explicit rule for Academy memory
             rule_match = re.match(r"^(?:/rule|/правило|запомни(?:\s+правило)?|правило)\s*[:\-]?\s*(.+)$", trimmed, re.I)
-            is_correction = bool(rule_match) or any(
-                kw in low for kw in ("исправь", "учти,", "всегда ", "не делай", "поправка")
+            is_correction = (not force_task) and (
+                bool(rule_match)
+                or any(kw in low for kw in ("исправь", "учти,", "всегда ", "не делай", "поправка"))
             )
             if is_correction:
                 insight_text = (rule_match.group(1) if rule_match else trimmed).strip()[:240]
@@ -1177,6 +1203,7 @@ class AICityEngine:
                     "channel": reply_channel,
                     "agent_id": responder["id"],
                     "sender_name": responder["name"],
+                    "building_name": responder["building_name"],
                     "text": reply_text,
                 }
 
@@ -1189,18 +1216,137 @@ class AICityEngine:
             building=target_building_name,
         )
         self._wake_event.set()
-        return {"user_message_id": user_msg_id, "task_id": task_id, "reply": reply_msg}
+        return {
+            "user_message_id": user_msg_id,
+            "task_id": task_id,
+            "department": target_building_name,
+            "reply": reply_msg,
+        }
 
-    async def _handle_remote_command(self, origin: str, text: str) -> str:
-        low = text.lower().strip()
-        if low in ("/digest", "/дайджест"):
-            res = await self.run_schedule_now(1)
-            return f"Утренний дайджест Аналитики запущен (задача #{res.get('task_id')})."
-        res = await self.handle_user_chat("#все", text, origin=origin)
+    async def handle_force_task(
+        self, text: str, department: str | None = None, origin: str = "telegram"
+    ) -> str:
+        """Explicitly enqueue a city task (e.g. via Telegram /task) without chat routing."""
+        channel = (
+            BUILDING_METADATA[department]["channel"]
+            if department and department in BUILDING_METADATA
+            else "#все"
+        )
+        res = await self.handle_user_chat(channel, text, origin=origin, force_task=True)
+        dept = res.get("department") or department or "Академия"
+        reply = res.get("reply")
+        if reply:
+            return f"Передаю в {dept}: {reply['sender_name']} — {reply['text']}"
+        return f"Передаю в {dept}: задача принята в работу."
+
+    async def handle_telegram_smart_message(self, text: str) -> str:
+        """Route plain Telegram messages through Chief AI Mayor (CHAT_MODEL) with dialog memory."""
+        trimmed = text.strip()
+        if not trimmed:
+            return "Напишите сообщение, вопрос или команду."
+
+        # Respect explicit Academy rules / corrections right away
+        rule_match = re.match(
+            r"^(?:/rule|/правило|запомни(?:\s+правило)?|правило)\s*[:\-]?\s*(.+)$",
+            trimmed,
+            re.I,
+        )
+        if rule_match:
+            res = await self.handle_user_chat("#все", trimmed, origin="telegram", force_task=False)
+            reply = res.get("reply")
+            reply_text = f"{reply['sender_name']}: {reply['text']}" if reply else "Правило сохранено в Академии."
+            await append_mayor_dialog("user", trimmed, intent="rule")
+            await append_mayor_dialog("mayor", reply_text, intent="rule")
+            return reply_text
+
+        async with get_db() as db:
+            done = (await (await db.execute("SELECT COUNT(*) AS c FROM tasks WHERE status = 'done'")).fetchone())["c"]
+            active = (await (await db.execute("SELECT COUNT(*) AS c FROM tasks WHERE status IN ('in_progress', 'review')")).fetchone())["c"]
+            lessons_cnt = (await (await db.execute("SELECT COUNT(*) AS c FROM lessons")).fetchone())["c"]
+            evos_cnt = (await (await db.execute("SELECT COUNT(*) AS c FROM evolutions WHERE status = 'merged'")).fetchone())["c"]
+
+        history = await get_recent_mayor_dialog(limit=8)
+        history_text = (
+            "\n".join(f"{'Пользователь' if h['role'] == 'user' else 'Мэр'}: {h['text']}" for h in history)
+            if history
+            else "(история пока пуста)"
+        )
+
+        router_system = (
+            "Ты Главный ИИ-Мэр 3D-города AI City Paris (кварталы: Аналитика, Контент-Завод, Разработка, Академия, Кафе).\n"
+            "Определи намерение сообщения пользователя и ответь строго JSON без markdown:\n"
+            '{"intent": "chat" | "task" | "code_fix", "department": "Аналитика" | "Контент-Завод" | "Разработка" | "Академия" | "Кафе" | null, "reply": "краткий живой ответ на русском"}\n\n'
+            "Правила выбора intent:\n"
+            "- \"chat\": приветствие, болтовня, вопрос о тебе, о статусе/работе города или благодарность. Задачу НЕ создавать, ответить дружелюбно и по делу.\n"
+            "- \"task\": явная или понятная просьба исследовать тему в сети, собрать новости/дайджест, написать пост/текст, сделать аудит кода или сгенерировать идеи. Выбери подходящий department, а в reply начни с «Передаю в [Квартал]».\n"
+            "- \"code_fix\": просьба поправить код/интерфейс/3D-сцену/стили самого проекта AI City (кнопки, цвета, верстка, камера, баги)."
+        )
+        router_user = (
+            f"Текущее состояние города: решено задач={done}, активно={active}, правил={lessons_cnt}, эволюций={evos_cnt}.\n"
+            f"Недавний диалог с Мэром:\n{history_text}\n\n"
+            f"Новое сообщение пользователя:\n{trimmed}"
+        )
+
+        raw = await self.llm.complete("chat", router_system, router_user, max_tokens=320, temperature=0.3)
+        parsed = extract_json_object(raw)
+
+        intent = "chat"
+        department: str | None = None
+        mayor_reply = ""
+        if parsed:
+            raw_intent = str(parsed.get("intent", "chat")).strip().lower()
+            if raw_intent in ("chat", "task", "code_fix"):
+                intent = raw_intent
+            raw_dept = parsed.get("department")
+            if isinstance(raw_dept, str) and raw_dept.strip() in BUILDING_METADATA:
+                department = raw_dept.strip()
+            mayor_reply = str(parsed.get("reply") or "").strip()
+
+        if intent == "task":
+            dept = department or self._infer_department_name(trimmed)
+            dept_channel = BUILDING_METADATA[dept]["channel"]
+            res = await self.handle_user_chat(dept_channel, trimmed, origin="telegram", force_task=True)
+            final_reply = mayor_reply or f"Передаю в {dept}! Агенты уже берут задачу «{trimmed[:80]}» в работу."
+            if dept.lower() not in final_reply.lower():
+                final_reply = f"Передаю в {dept}: {final_reply}"
+            await append_mayor_dialog("user", trimmed, intent="task")
+            await append_mayor_dialog("mayor", final_reply, intent="task")
+            return final_reply
+
+        if intent == "code_fix":
+            final_reply = mayor_reply or (
+                f"Принял как правку проекта! Запускаю в изолированной Git-ветке через "
+                f"{self.llm.code_fix_model}. После проверки сборки и diff пришлю отчёт с кнопкой отката."
+            )
+            await append_mayor_dialog("user", trimmed, intent="code_fix")
+            await append_mayor_dialog("mayor", final_reply, intent="code_fix")
+            asyncio.create_task(self._run_code_fix_bg(trimmed))
+            return final_reply
+
+        # Conversational chat intent: NO task created, NO web search triggered
+        if not mayor_reply:
+            if raw and not parsed and "{" not in raw:
+                mayor_reply = raw.strip()[:600]
+            else:
+                mayor_reply = (
+                    f"Привет! Я Главный ИИ-Мэр AI City Paris. Сейчас в городе: решено {done} задач, "
+                    f"в работе {active}, в Академии {lessons_cnt} правил. "
+                    "Можете пообщаться со мной, дать задачу (/task) или попросить поправить код (/fix)!"
+                )
+        await append_mayor_dialog("user", trimmed, intent="chat")
+        await append_mayor_dialog("mayor", mayor_reply, intent="chat")
+        return mayor_reply
+
+    async def _handle_remote_rule(self, rule_text: str) -> str:
+        res = await self.handle_user_chat("#все", f"/rule {rule_text}", origin="telegram", force_task=False)
         reply = res.get("reply")
         if reply:
             return f"{reply['sender_name']}: {reply['text']}"
-        return "Команда принята в AI City."
+        return "Правило сохранено в Академии."
+
+    async def _handle_remote_digest(self) -> str:
+        res = await self.run_schedule_now(1)
+        return f"Утренний дайджест Аналитики запущен (задача #{res.get('task_id')})."
 
     async def _handle_remote_rollback(self, evo_id: int | None) -> str:
         res = await self.rollback_evolution(evolution_id=evo_id)
@@ -1212,25 +1358,31 @@ class AICityEngine:
             active = (await (await db.execute("SELECT COUNT(*) AS c FROM tasks WHERE status IN ('in_progress', 'review')")).fetchone())["c"]
             lessons = (await (await db.execute("SELECT COUNT(*) AS c FROM lessons")).fetchone())["c"]
             evos = (await (await db.execute("SELECT COUNT(*) AS c FROM evolutions WHERE status = 'merged'")).fetchone())["c"]
+        m = self.llm.get_status()
         return (
             f"🏙 AI City Paris\n"
             f"✅ Решено задач: {done}\n"
             f"⚙️ В работе: {active}\n"
             f"📘 Правил в Академии: {lessons}\n"
-            f"🧬 Успешных эволюций Мэра: {evos}\n"
-            f"🔖 Git коммит: {self.evolution.current_commit() or '—'}"
+            f"🧬 Эволюций / правок Мэра: {evos}\n"
+            f"🔖 Git коммит: {self.evolution.current_commit() or '—'}\n"
+            f"🧠 Провайдер: {m['provider']}\n"
+            f"• Chat/Router: {m['chat_model']}\n"
+            f"• Quarter Task: {m['task_model']}\n"
+            f"• Code Fix: {m['code_fix_model']}"
         )
 
-    async def _handle_remote_evolve(self) -> str:
-        res = await self.trigger_evolution(trigger_type="manual")
-        return f"Главный ИИ-Мэр: {res.get('title', 'Эволюция')} ({res.get('status')}). {res.get('mayor_verdict', res.get('message', ''))}"
+    async def _handle_remote_evolve(self) -> dict[str, Any]:
+        return await self.trigger_evolution(trigger_type="manual")
 
     async def tick(self) -> None:
         async with self._lock:
             self._tick_count += 1
             async with get_db() as db:
                 await self._stage_review_to_done(db)
+                await db.commit()
                 await self._stage_progress_to_review(db)
+                await db.commit()
                 await self._stage_pending_to_progress(db)
                 await self._check_due_schedules(db)
                 await self._ambient_cafe_sync(db)

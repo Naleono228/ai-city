@@ -1,12 +1,16 @@
-"""Two-way Telegram bot integration (@naokiagentsbot) restricted strictly to TELEGRAM_ADMIN_USERNAME."""
+"""Two-way Telegram bot integration (@naokiagentsbot) restricted strictly to TELEGRAM_ADMIN_USERNAME,
+including LAN / Tailscale mobile URL discovery (/view), smart Mayor routing, /task, /fix, and rollback buttons.
+"""
 
 from __future__ import annotations
 
 import asyncio
 import html
+import ipaddress
 import logging
 import os
 from pathlib import Path
+import socket
 from typing import Any, Awaitable, Callable
 
 import httpx
@@ -16,6 +20,83 @@ from database import get_setting, set_setting
 logger = logging.getLogger("ai_city.integrations")
 
 ENV_PATH = Path(__file__).resolve().parent / ".env"
+
+_TAILSCALE_NET = ipaddress.ip_network("100.64.0.0/10")
+_RADMIN_NET = ipaddress.ip_network("26.0.0.0/8")
+
+
+def detect_network_urls(port: int = 5173) -> dict[str, Any]:
+    """Detect local Wi-Fi/LAN IPv4 and Tailscale VPN IPv4 addresses for 1-tap mobile access."""
+    ips: list[str] = []
+    try:
+        for info in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET):
+            addr = info[4][0]
+            if addr and addr not in ips:
+                ips.append(addr)
+    except Exception:
+        pass
+
+    # Fallback via UDP socket connect probing outbound routing without sending packets
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+            s.connect(("8.8.8.8", 80))
+            primary = s.getsockname()[0]
+            if primary and primary not in ips:
+                ips.insert(0, primary)
+    except Exception:
+        pass
+
+    tailscale_ip: str | None = None
+    lan_192: str | None = None
+    lan_10: str | None = None
+    lan_172: str | None = None
+
+    for raw in ips:
+        try:
+            ip_obj = ipaddress.ip_address(raw)
+        except ValueError:
+            continue
+        if ip_obj.version != 4 or ip_obj.is_loopback or ip_obj.is_link_local:
+            continue
+        if ip_obj in _TAILSCALE_NET:
+            if not tailscale_ip:
+                tailscale_ip = raw
+            continue
+        if ip_obj in _RADMIN_NET:
+            continue
+        if raw.startswith("192.168.") and not lan_192:
+            lan_192 = raw
+        elif raw.startswith("10.") and not lan_10:
+            lan_10 = raw
+        elif ip_obj.is_private and not lan_172:
+            lan_172 = raw
+
+    lan_ip = lan_192 or lan_10 or lan_172
+    return {
+        "port": port,
+        "lan_ip": lan_ip,
+        "lan_url": f"http://{lan_ip}:{port}" if lan_ip else None,
+        "tailscale_ip": tailscale_ip,
+        "tailscale_url": f"http://{tailscale_ip}:{port}" if tailscale_ip else None,
+    }
+
+
+def format_view_message(port: int = 5173) -> str:
+    """Format an HTML Telegram message with 1-tap Wi-Fi LAN and Tailscale URLs."""
+    net = detect_network_urls(port=port)
+    lines = ["📱 <b>Открыть 3D-город AI City Paris с телефона:</b>", ""]
+    if net["lan_url"]:
+        lines.append(f"🏠 <b>Домашний Wi-Fi (локальная сеть):</b>\n{html.escape(net['lan_url'])}")
+    else:
+        lines.append("🏠 <b>Домашний Wi-Fi:</b> локальный IPv4 не обнаружен")
+    lines.append("")
+    if net["tailscale_url"]:
+        lines.append(f"🌍 <b>Tailscale VPN (с улицы / мобильной сети):</b>\n{html.escape(net['tailscale_url'])}")
+    else:
+        lines.append("🌍 <b>Tailscale:</b> интерфейс 100.x.y.z сейчас не активен")
+    lines.append("")
+    lines.append("<i>API и WebSocket автоматически проксируются через порт 5173.</i>")
+    return "\n".join(lines)
 
 
 class IntegrationsManager:
@@ -30,6 +111,7 @@ class IntegrationsManager:
 
         self._stop_event = asyncio.Event()
         self._tg_task: asyncio.Task[None] | None = None
+        self._bg_tasks: set[asyncio.Task[Any]] = set()
         self._tg_offset: int = 0
 
     @property
@@ -89,7 +171,7 @@ class IntegrationsManager:
         """Return non-secret configuration status for the Academy HUD."""
         missing_optional: list[str] = []
         if not os.getenv("OPENAI_API_KEY", "").strip():
-            missing_optional.append("OPENAI_API_KEY")
+            missing_optional.append("OPENAI_API_KEY (опционально при активном agy CLI)")
         if not any(os.getenv(k, "").strip() for k in ("TAVILY_API_KEY", "SERPER_API_KEY", "BRAVE_API_KEY")):
             missing_optional.append("TAVILY_API_KEY / SERPER_API_KEY / BRAVE_API_KEY")
         if not self.tg_token:
@@ -99,6 +181,7 @@ class IntegrationsManager:
         if not self.tg_chat_id:
             missing_optional.append("TELEGRAM_CHAT_ID (напишите /start боту)")
 
+        net = detect_network_urls(port=5173)
         return {
             "openai_configured": bool(os.getenv("OPENAI_API_KEY", "").strip()),
             "web_search": "paid-key"
@@ -109,8 +192,23 @@ class IntegrationsManager:
             "telegram_bot_username": "@naokiagentsbot",
             "telegram_admin_username": self.admin_username,
             "telegram_chat_bound": bool(self.tg_chat_id),
+            "lan_url": net["lan_url"],
+            "tailscale_url": net["tailscale_url"],
             "missing_env_vars": missing_optional,
         }
+
+    async def send_chat_action(self, chat_id: str, action: str = "typing") -> None:
+        """Show typing status in Telegram while LLM router or agent replies."""
+        if not self.tg_token or not chat_id:
+            return
+        try:
+            async with httpx.AsyncClient(timeout=5.0) as client:
+                await client.post(
+                    f"https://api.telegram.org/bot{self.tg_token}/sendChatAction",
+                    json={"chat_id": chat_id, "action": action},
+                )
+        except Exception:
+            pass
 
     async def send_telegram(
         self,
@@ -172,20 +270,34 @@ class IntegrationsManager:
         await self.send_telegram("\n".join(lines))
 
     async def notify_mayor_evolution(self, evo_report: dict[str, Any]) -> None:
-        """Send Chief AI Mayor evolution report with an inline «Откатить» button."""
+        """Send Chief AI Mayor evolution or /fix report with an inline «Откатить» button."""
         if not self.telegram_ready:
             return
         status = evo_report.get("status", "")
+        trigger_type = evo_report.get("trigger_type", "manual")
         title = evo_report.get("title", "Эволюция AI City")
+        summary = evo_report.get("summary", "")
         verdict = evo_report.get("mayor_verdict", "")
         evo_id = evo_report.get("id")
+        changed_files = evo_report.get("changed_files") or []
         can_rollback = bool(evo_report.get("can_rollback") and evo_id)
 
+        header = (
+            "🛠 <b>Главный ИИ-Мэр • Правка кода (/fix)</b>"
+            if trigger_type == "code_fix"
+            else "👑 <b>Главный ИИ-Мэр • Отчёт эволюции</b>"
+        )
         lines = [
-            "👑 <b>Главный ИИ-Мэр • Отчёт эволюции</b>",
+            header,
             f"📌 <b>{html.escape(title)}</b> (статус: <code>{html.escape(status)}</code>)",
-            html.escape(verdict[:1200]),
         ]
+        if summary:
+            lines.append(html.escape(summary[:500]))
+        if changed_files:
+            lines.append(f"📁 Файлы: <code>{html.escape(', '.join(changed_files[:4]))}</code>")
+        if verdict:
+            lines.append(f"🏛 Вердикт Мэра: {html.escape(verdict[:900])}")
+
         markup = (
             {
                 "inline_keyboard": [
@@ -203,24 +315,44 @@ class IntegrationsManager:
         """Send scheduled Analytics morning digest + links to admin Telegram."""
         await self.notify_mission_done("Аналитика • Дайджест", "Аналитика", title, summary, sources)
 
+    def _spawn_background(self, coro: Awaitable[Any]) -> None:
+        task = asyncio.create_task(coro)
+        self._bg_tasks.add(task)
+        task.add_done_callback(self._bg_tasks.discard)
+
     def start_polling(
         self,
-        on_command: Callable[[str, str], Awaitable[str]],
+        on_smart_message: Callable[[str], Awaitable[str]],
+        on_force_task: Callable[[str], Awaitable[str]],
+        on_force_fix: Callable[[str], Awaitable[dict[str, Any]]],
+        on_rule: Callable[[str], Awaitable[str]],
+        on_digest: Callable[[], Awaitable[str]],
         on_rollback: Callable[[int | None], Awaitable[str]],
         on_status: Callable[[], Awaitable[str]],
-        on_evolve: Callable[[], Awaitable[str]],
+        on_evolve: Callable[[], Awaitable[dict[str, Any]]],
     ) -> None:
         """Start Telegram long-polling if TELEGRAM_BOT_TOKEN is configured."""
         self._stop_event.clear()
         if self.tg_token and (self._tg_task is None or self._tg_task.done()):
             self._tg_task = asyncio.create_task(
-                self._poll_telegram_loop(on_command, on_rollback, on_status, on_evolve),
+                self._poll_telegram_loop(
+                    on_smart_message=on_smart_message,
+                    on_force_task=on_force_task,
+                    on_force_fix=on_force_fix,
+                    on_rule=on_rule,
+                    on_digest=on_digest,
+                    on_rollback=on_rollback,
+                    on_status=on_status,
+                    on_evolve=on_evolve,
+                ),
                 name="ai-city-telegram-poll",
             )
 
     async def stop(self) -> None:
-        """Stop Telegram polling cleanly."""
+        """Stop Telegram polling and background command tasks cleanly."""
         self._stop_event.set()
+        for t in list(self._bg_tasks):
+            t.cancel()
         if self._tg_task is not None:
             self._tg_task.cancel()
             try:
@@ -229,30 +361,56 @@ class IntegrationsManager:
                 pass
             self._tg_task = None
 
-    async def _dispatch_remote_text(
+    @staticmethod
+    def _split_command(text: str) -> tuple[str, str]:
+        """Parse '/cmd@bot arg text' into normalized command ('/cmd') and argument string."""
+        parts = text.strip().split(maxsplit=1)
+        cmd_raw = parts[0].lower()
+        cmd = cmd_raw.split("@", 1)[0]
+        arg = parts[1].strip() if len(parts) > 1 else ""
+        return cmd, arg
+
+    async def _run_fix_and_report_errors(
         self,
-        text: str,
-        on_command: Callable[[str, str], Awaitable[str]],
-        on_rollback: Callable[[int | None], Awaitable[str]],
-        on_status: Callable[[], Awaitable[str]],
-        on_evolve: Callable[[], Awaitable[str]],
-    ) -> str:
-        clean = text.strip()
-        low = clean.lower()
-        if low in ("/status", "/статус"):
-            return await on_status()
-        if low in ("/evolve", "/эволюция"):
-            return await on_evolve()
-        if low.startswith("/rollback") or low in ("/откат",):
-            return await on_rollback(None)
-        return await on_command("telegram", clean)
+        chat_id: str,
+        arg: str,
+        on_force_fix: Callable[[str], Awaitable[dict[str, Any]]],
+    ) -> None:
+        try:
+            report = await on_force_fix(arg)
+            status = report.get("status", "")
+            if status in ("error", "skipped_limit"):
+                msg = report.get("message") or report.get("mayor_verdict") or "Не удалось выполнить /fix."
+                await self.send_telegram(f"⚠️ {html.escape(msg)}", chat_id=chat_id)
+        except Exception as exc:
+            logger.exception("Background /fix failed: %s", exc)
+            await self.send_telegram(f"⚠️ Сбой при правке кода: {html.escape(str(exc))}", chat_id=chat_id)
+
+    async def _run_evolve_and_report_errors(
+        self,
+        chat_id: str,
+        on_evolve: Callable[[], Awaitable[dict[str, Any]]],
+    ) -> None:
+        try:
+            report = await on_evolve()
+            status = report.get("status", "")
+            if status in ("error", "skipped_limit"):
+                msg = report.get("message") or "Не удалось запустить эволюцию."
+                await self.send_telegram(f"⚠️ {html.escape(msg)}", chat_id=chat_id)
+        except Exception as exc:
+            logger.exception("Background /evolve failed: %s", exc)
+            await self.send_telegram(f"⚠️ Сбой эволюции: {html.escape(str(exc))}", chat_id=chat_id)
 
     async def _poll_telegram_loop(
         self,
-        on_command: Callable[[str, str], Awaitable[str]],
+        on_smart_message: Callable[[str], Awaitable[str]],
+        on_force_task: Callable[[str], Awaitable[str]],
+        on_force_fix: Callable[[str], Awaitable[dict[str, Any]]],
+        on_rule: Callable[[str], Awaitable[str]],
+        on_digest: Callable[[], Awaitable[str]],
         on_rollback: Callable[[int | None], Awaitable[str]],
         on_status: Callable[[], Awaitable[str]],
-        on_evolve: Callable[[], Awaitable[str]],
+        on_evolve: Callable[[], Awaitable[dict[str, Any]]],
     ) -> None:
         while not self._stop_event.is_set():
             try:
@@ -316,25 +474,92 @@ class IntegrationsManager:
                     if text.lower().startswith("/start") or not self.tg_chat_id:
                         await self._persist_chat_id(chat_id)
 
-                    if text.lower().startswith("/start"):
-                        welcome = (
-                            f"🏙 <b>AI City Paris подключён!</b>\n"
-                            f"Администратор: <code>@{html.escape(self.admin_username)}</code>\n"
-                            f"Ваш <code>chat_id</code> (<code>{html.escape(chat_id)}</code>) сохранён для уведомлений, дайджестов и отчётов Главного ИИ-Мэра.\n\n"
-                            "Любое ваше сообщение становится задачей для города. Доступные команды:\n"
-                            "• <code>/status</code> — состояние города\n"
-                            "• <code>/digest</code> — утренний дайджест Аналитики\n"
-                            "• <code>/evolve</code> — запустить цикл эволюции Мэра\n"
-                            "• <code>/rollback</code> — откатить последнее обновление\n"
-                            "• <code>/rule текст</code> — сохранить правило в Академию"
-                        )
-                        await self.send_telegram(welcome, chat_id=chat_id)
-                        continue
+                    if text.startswith("/"):
+                        cmd, arg = self._split_command(text)
 
-                    reply = await self._dispatch_remote_text(
-                        text, on_command, on_rollback, on_status, on_evolve
-                    )
+                        if cmd in ("/start", "/help", "/помощь"):
+                            welcome = (
+                                f"🏙 <b>AI City Paris подключён!</b>\n"
+                                f"Администратор: <code>@{html.escape(self.admin_username)}</code>\n\n"
+                                "Обычные сообщения без команды сначала читает <b>Главный ИИ-Мэр</b>: "
+                                "на вопросы и болтовню он отвечает сразу (без создания лишних задач), "
+                                "а просьбы к отделам или правки кода направляет по адресу.\n\n"
+                                "<b>Команды управления:</b>\n"
+                                "• <code>/view</code> — ссылки для входа с телефона (Wi-Fi + Tailscale)\n"
+                                "• <code>/task текст</code> — принудительно поставить задачу агентам\n"
+                                "• <code>/fix текст</code> — попросить Мэра безопасно поправить код\n"
+                                "• <code>/status</code> — состояние города и активные модели\n"
+                                "• <code>/digest</code> — утренний дайджест Аналитики\n"
+                                "• <code>/evolve</code> — запустить авто-эволюцию Мэра\n"
+                                "• <code>/rollback</code> — откатить последнюю правку\n"
+                                "• <code>/rule текст</code> — записать правило в Академию"
+                            )
+                            await self.send_telegram(welcome, chat_id=chat_id)
+                            continue
+
+                        if cmd in ("/view", "/вид"):
+                            await self.send_telegram(format_view_message(5173), chat_id=chat_id)
+                            continue
+
+                        if cmd in ("/status", "/статус"):
+                            await self.send_telegram(html.escape(await on_status()), chat_id=chat_id)
+                            continue
+
+                        if cmd in ("/digest", "/дайджест"):
+                            await self.send_telegram(html.escape(await on_digest()), chat_id=chat_id)
+                            continue
+
+                        if cmd in ("/rollback", "/откат"):
+                            await self.send_telegram(html.escape(await on_rollback(None)), chat_id=chat_id)
+                            continue
+
+                        if cmd in ("/rule", "/правило"):
+                            if not arg:
+                                await self.send_telegram(
+                                    "📘 Укажите правило после команды, например:\n<code>/rule Всегда добавляй источники со ссылками</code>",
+                                    chat_id=chat_id,
+                                )
+                                continue
+                            await self.send_telegram(html.escape(await on_rule(arg)), chat_id=chat_id)
+                            continue
+
+                        if cmd in ("/task", "/задача"):
+                            if not arg:
+                                await self.send_telegram(
+                                    "🤖 Укажите текст задачи после команды, например:\n<code>/task Найди свежие новости про AI агентов</code>",
+                                    chat_id=chat_id,
+                                )
+                                continue
+                            await self.send_telegram(html.escape(await on_force_task(arg)), chat_id=chat_id)
+                            continue
+
+                        if cmd in ("/fix", "/правки"):
+                            if not arg:
+                                await self.send_telegram(
+                                    "🛠 Опишите, что поправить в проекте, например:\n<code>/fix Сделай кнопку чата чуть ярче</code>",
+                                    chat_id=chat_id,
+                                )
+                                continue
+                            await self.send_telegram(
+                                "👑 <b>Главный ИИ-Мэр</b> принял <code>/fix</code>: создаю изолированную Git-ветку, "
+                                "вношу точечные правки, проверяю сборку и diff… Отчёт с кнопкой отката придёт сюда.",
+                                chat_id=chat_id,
+                            )
+                            self._spawn_background(self._run_fix_and_report_errors(chat_id, arg, on_force_fix))
+                            continue
+
+                        if cmd in ("/evolve", "/эволюция"):
+                            await self.send_telegram(
+                                "🧬 Запускаю цикл безопасной Git-эволюции Главного ИИ-Мэра… Отчёт придёт после проверки сборки.",
+                                chat_id=chat_id,
+                            )
+                            self._spawn_background(self._run_evolve_and_report_errors(chat_id, on_evolve))
+                            continue
+
+                    await self.send_chat_action(chat_id, "typing")
+                    reply = await on_smart_message(text)
                     await self.send_telegram(html.escape(reply), chat_id=chat_id)
+
             except asyncio.CancelledError:
                 raise
             except Exception as exc:

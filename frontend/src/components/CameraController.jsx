@@ -5,6 +5,8 @@ import * as THREE from "three";
 
 const CITY_CAMERA_POS = new THREE.Vector3(12, 58, 86);
 const CITY_TARGET = new THREE.Vector3(10, 1, 2);
+const MOBILE_CITY_CAMERA_POS = new THREE.Vector3(0, 62, 94);
+const MOBILE_CITY_TARGET = new THREE.Vector3(0, 1, 2);
 
 /**
  * Smooth camera flight controller for City Overview, Building Cutaway, and Agent Focus.
@@ -15,9 +17,11 @@ export function CameraController({
   agentPositionsRef,
 }) {
   const controlsRef = useRef();
-  const { camera, gl } = useThree();
+  const { camera, gl, size } = useThree();
   const buildingsRef = useRef(buildings);
   buildingsRef.current = buildings;
+  const isMobileRef = useRef(size.width <= 900);
+  isMobileRef.current = size.width <= 900;
 
   const desiredPosRef = useRef(CITY_CAMERA_POS.clone());
   const desiredTargetRef = useRef(CITY_TARGET.clone());
@@ -25,7 +29,7 @@ export function CameraController({
   const userDraggingRef = useRef(false);
   const hasMountedRef = useRef(false);
 
-  // Cancel any automated camera flight immediately when user interacts with mouse/wheel
+  // Cancel any automated camera flight immediately when user interacts with mouse/touch/wheel
   useEffect(() => {
     const dom = gl.domElement;
     if (!dom) return undefined;
@@ -33,20 +37,25 @@ export function CameraController({
       transitioningRef.current = false;
     };
     dom.addEventListener("pointerdown", cancelFlight, { passive: true });
+    dom.addEventListener("touchstart", cancelFlight, { passive: true });
     dom.addEventListener("wheel", cancelFlight, { passive: true });
     return () => {
       dom.removeEventListener("pointerdown", cancelFlight);
+      dom.removeEventListener("touchstart", cancelFlight);
       dom.removeEventListener("wheel", cancelFlight);
     };
   }, [gl]);
 
   useEffect(() => {
     const nonce = viewMode?.nonce ?? 0;
+    const cityPos = isMobileRef.current ? MOBILE_CITY_CAMERA_POS : CITY_CAMERA_POS;
+    const cityTarget = isMobileRef.current ? MOBILE_CITY_TARGET : CITY_TARGET;
+
     if (!hasMountedRef.current && nonce === 0) {
       hasMountedRef.current = true;
-      camera.position.copy(CITY_CAMERA_POS);
+      camera.position.copy(cityPos);
       if (controlsRef.current) {
-        controlsRef.current.target.copy(CITY_TARGET);
+        controlsRef.current.target.copy(cityTarget);
         controlsRef.current.update();
       }
       transitioningRef.current = false;
@@ -69,8 +78,8 @@ export function CameraController({
         transitioningRef.current = true;
       }
     } else {
-      desiredPosRef.current.copy(CITY_CAMERA_POS);
-      desiredTargetRef.current.copy(CITY_TARGET);
+      desiredPosRef.current.copy(cityPos);
+      desiredTargetRef.current.copy(cityTarget);
       transitioningRef.current = true;
     }
   }, [viewMode.type, viewMode.buildingId, viewMode.agentId, viewMode.nonce, camera]);
@@ -116,9 +125,13 @@ export function CameraController({
       enableDamping
       dampingFactor={0.08}
       minDistance={8}
-      maxDistance={115}
+      maxDistance={130}
       minPolarAngle={0.25}
       maxPolarAngle={Math.PI / 2.18}
+      touches={{
+        ONE: THREE.TOUCH.ROTATE,
+        TWO: THREE.TOUCH.DOLLY_PAN,
+      }}
       onStart={() => {
         userDraggingRef.current = true;
         transitioningRef.current = false;
@@ -168,7 +181,10 @@ export function BubbleProjector({
       const sx = (vec.x * 0.5 + 0.5) * size.width;
       const sy = (-vec.y * 0.5 + 0.5) * size.height;
 
-      const blockedByMessenger = isMessengerOpen && sx > size.width - 475 && sy > 60;
+      const isMobile = size.width <= 900;
+      const blockedByMessenger =
+        isMessengerOpen &&
+        (isMobile ? sy > size.height * 0.45 : sx > size.width - 475 && sy > 60);
       if (
         blockedByMessenger ||
         sx < -100 ||

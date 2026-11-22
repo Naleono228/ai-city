@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from contextlib import asynccontextmanager
 from pathlib import Path
-from typing import AsyncIterator
+from typing import Any, AsyncIterator
 
 import aiosqlite
 
@@ -289,10 +289,12 @@ SCHEDULES_SEED = [
 
 @asynccontextmanager
 async def get_db() -> AsyncIterator[aiosqlite.Connection]:
-    """Open an async SQLite connection configured with Row factory and foreign keys."""
-    conn = await aiosqlite.connect(DB_PATH)
+    """Open an async SQLite connection configured with Row factory, WAL mode, and foreign keys."""
+    conn = await aiosqlite.connect(DB_PATH, timeout=15.0)
     conn.row_factory = aiosqlite.Row
     await conn.execute("PRAGMA foreign_keys = ON")
+    await conn.execute("PRAGMA journal_mode = WAL")
+    await conn.execute("PRAGMA busy_timeout = 15000")
     try:
         yield conn
     finally:
@@ -395,6 +397,14 @@ async def init_db() -> None:
                 key TEXT PRIMARY KEY,
                 value TEXT NOT NULL
             );
+
+            CREATE TABLE IF NOT EXISTS mayor_dialog (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                role TEXT NOT NULL,
+                text TEXT NOT NULL,
+                intent TEXT NOT NULL DEFAULT 'chat',
+                created_at TEXT NOT NULL DEFAULT (datetime('now'))
+            );
             """
         )
 
@@ -429,6 +439,28 @@ async def set_setting(key: str, value: str) -> None:
             (key, value),
         )
         await db.commit()
+
+
+async def append_mayor_dialog(role: str, text: str, intent: str = "chat") -> None:
+    """Append a conversational turn between the user and Chief AI Mayor to SQLite memory."""
+    async with get_db() as db:
+        await db.execute(
+            "INSERT INTO mayor_dialog (role, text, intent) VALUES (?, ?, ?)",
+            (role, text[:1500], intent),
+        )
+        await db.commit()
+
+
+async def get_recent_mayor_dialog(limit: int = 10) -> list[dict[str, Any]]:
+    """Return recent Chief AI Mayor conversation turns in chronological order."""
+    async with get_db() as db:
+        cur = await db.execute(
+            "SELECT id, role, text, intent, created_at FROM mayor_dialog ORDER BY id DESC LIMIT ?",
+            (max(1, int(limit)),),
+        )
+        rows = [dict(r) for r in await cur.fetchall()]
+    rows.reverse()
+    return rows
 
 
 async def seed_db() -> None:

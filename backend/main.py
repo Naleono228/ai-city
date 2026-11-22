@@ -68,6 +68,10 @@ class IncomingExternalRequest(BaseModel):
     text: str = Field(..., min_length=1, max_length=400)
 
 
+class CodeFixRequest(BaseModel):
+    instruction: str = Field(..., min_length=2, max_length=500)
+
+
 @app.get("/api/health")
 async def health_check() -> dict[str, str]:
     return {"status": "ok"}
@@ -252,6 +256,7 @@ async def get_city_state() -> dict[str, Any]:
             "current_commit": engine.evolution.current_commit(),
         },
         "schedules": schedules,
+        "models": engine.llm.get_status(),
         "integrations": engine.integrations.get_status(),
         "logs": list(reversed(engine.logs))[:40],
     }
@@ -336,6 +341,13 @@ async def run_evolution() -> dict[str, Any]:
     return {"evolution": report}
 
 
+@app.post("/api/fix")
+async def run_code_fix(payload: CodeFixRequest) -> dict[str, Any]:
+    """Apply a targeted project code edit via CODE_FIX_MODEL inside an isolated Git worktree."""
+    report = await engine.trigger_code_fix(payload.instruction.strip())
+    return {"evolution": report}
+
+
 @app.post("/api/evolution/{evo_id}/rollback")
 async def rollback_evolution(evo_id: int) -> dict[str, Any]:
     """Roll back an approved Mayor evolution to its saved previous commit."""
@@ -356,7 +368,7 @@ async def run_schedule(schedule_id: int) -> dict[str, Any]:
 
 @app.post("/api/integrations/incoming", status_code=201)
 async def incoming_external_command(payload: IncomingExternalRequest) -> dict[str, Any]:
-    """Receive or simulate an external command from Telegram."""
+    """Receive or simulate an external message routed via Chief AI Mayor."""
     origin = "telegram"
-    reply = await engine._handle_remote_command(origin, payload.text.strip())
+    reply = await engine.handle_telegram_smart_message(payload.text.strip())
     return {"ok": True, "origin": origin, "reply": reply}
