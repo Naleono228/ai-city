@@ -254,6 +254,12 @@ function InstancedSkyline() {
   const bodyRef = useRef();
   const roofRef = useRef();
 
+  const roofGeo = useMemo(() => {
+    const g = new THREE.CylinderGeometry(0.52, Math.SQRT1_2, 1, 4);
+    g.rotateY(Math.PI / 4);
+    return g;
+  }, []);
+
   useLayoutEffect(() => {
     const dummy = new THREE.Object3D();
     SKYLINE_BLOCKS.forEach((b, i) => {
@@ -264,8 +270,8 @@ function InstancedSkyline() {
       bodyRef.current.setMatrixAt(i, dummy.matrix);
 
       dummy.position.set(b.x, b.h + 1.15, b.z);
-      dummy.scale.set(b.w * 0.72, 2.3, b.d * 0.72);
-      dummy.rotation.set(0, Math.PI / 4, 0);
+      dummy.scale.set(b.w * 1.04, 2.3, b.d * 1.04);
+      dummy.rotation.set(0, 0, 0);
       dummy.updateMatrix();
       roofRef.current.setMatrixAt(i, dummy.matrix);
     });
@@ -285,11 +291,8 @@ function InstancedSkyline() {
       </instancedMesh>
       <instancedMesh
         ref={roofRef}
-        args={[null, null, SKYLINE_BLOCKS.length]}
-        material={SHARED_MATERIALS.mansardRoof}
-      >
-        <cylinderGeometry args={[0.78, 1.0, 1, 4]} />
-      </instancedMesh>
+        args={[roofGeo, SHARED_MATERIALS.mansardRoof, SKYLINE_BLOCKS.length]}
+      />
     </group>
   );
 }
