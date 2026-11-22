@@ -1,0 +1,306 @@
+import { useState } from "react";
+
+/**
+ * Top frosted-glass Parisian control bar with counters, quick navigation,
+ * simulation speed (1x/2x/4x), pause, bubble toggle, Mayor Evolution button,
+ * and 3-tab Academy / Mayor / Scheduler & Integrations popover.
+ */
+export default function TopControlBar({
+  stats = {},
+  buildings = [],
+  lessons = [],
+  evolutions = [],
+  evolutionQuota = {},
+  schedules = [],
+  integrations = {},
+  simulation = { speed: 1, paused: false },
+  viewMode,
+  showBubbles,
+  isMessengerOpen,
+  isEvolving = false,
+  fpsElRef,
+  error,
+  onSelectOverview,
+  onSelectBuilding,
+  onChangeSpeed,
+  onTogglePause,
+  onToggleBubbles,
+  onToggleMessenger,
+  onRunEvolution,
+  onRollbackEvolution,
+  onRunScheduleNow,
+}) {
+  const [academyOpen, setAcademyOpen] = useState(false);
+  const [activeTab, setActiveTab] = useState("rules");
+
+  const activeBuildingId =
+    viewMode?.type === "building" ? viewMode.buildingId : null;
+
+  return (
+    <header className="top-hud-wrap">
+      <div className="paris-glass top-control-bar">
+        {/* Brand + Live Status */}
+        <div className="brand-group">
+          <span className={`live-indicator ${error ? "offline" : ""}`} />
+          <div className="brand-texts">
+            <span className="brand-title">AI City • Paris</span>
+            <span className="brand-sub">
+              {error ? "Нет связи" : integrations?.openai_configured ? "Web + OpenAI" : "Web Search Live"}
+            </span>
+          </div>
+        </div>
+
+        {/* Counters */}
+        <div className="counters-group">
+          <div className="counter-chip" title="Решено задач">
+            <span className="counter-val" data-testid="tasks-done-count">
+              {stats.tasks_done ?? 0}
+            </span>
+            <span className="counter-lbl">Задач</span>
+          </div>
+          <div className="counter-chip" title="Активных агентов">
+            <span className="counter-val">
+              {stats.active_agents ?? 0}/{stats.total_agents ?? 20}
+            </span>
+            <span className="counter-lbl">Акт.</span>
+          </div>
+          <button
+            type="button"
+            className={`counter-chip clickable ${academyOpen ? "active" : ""}`}
+            onClick={() => setAcademyOpen((prev) => !prev)}
+            title="Академия: правила, эволюция Мэра и расписание"
+          >
+            <span className="counter-val">{stats.total_lessons ?? lessons.length}</span>
+            <span className="counter-lbl">Правил ▾</span>
+          </button>
+          <div className="counter-chip fps-chip" title="Частота кадров 3D-сцены">
+            <span className="counter-val" ref={fpsElRef}>
+              60 FPS
+            </span>
+          </div>
+        </div>
+
+        {/* Quick Navigation */}
+        <nav className="nav-buildings-group" aria-label="Быстрый переход к зданиям">
+          <button
+            type="button"
+            className={`nav-btn ${viewMode?.type === "city" ? "active" : ""}`}
+            onClick={(e) => {
+              e.currentTarget.blur();
+              onSelectOverview();
+            }}
+          >
+            Город
+          </button>
+          {buildings.map((b) => (
+            <button
+              key={b.id}
+              type="button"
+              className={`nav-btn ${activeBuildingId === b.id ? "active" : ""}`}
+              onClick={(e) => {
+                e.currentTarget.blur();
+                onSelectBuilding(b.id);
+              }}
+            >
+              <span className="nav-dot" style={{ backgroundColor: b.color }} />
+              {b.name}
+            </button>
+          ))}
+        </nav>
+
+        {/* Speed, Pause, Bubbles, Mayor Evolution & Messenger Controls */}
+        <div className="sim-controls-group">
+          <div className="speed-segmented" role="group" aria-label="Скорость симуляции">
+            {[1, 2, 4].map((spd) => (
+              <button
+                key={spd}
+                type="button"
+                className={`seg-btn ${Number(simulation?.speed) === spd ? "active" : ""}`}
+                onClick={() => onChangeSpeed(spd)}
+              >
+                {spd}x
+              </button>
+            ))}
+          </div>
+
+          <button
+            type="button"
+            className={`ctrl-btn ${simulation?.paused ? "warning" : ""}`}
+            onClick={onTogglePause}
+          >
+            {simulation?.paused ? "▶ Старт" : "⏸ Пауза"}
+          </button>
+
+          <button
+            type="button"
+            className={`ctrl-btn ${showBubbles ? "active" : ""}`}
+            onClick={onToggleBubbles}
+            title="Показывать облачка сообщений над головами агентов"
+          >
+            💬 Облачка
+          </button>
+
+          <button
+            type="button"
+            className="ctrl-btn evo-btn"
+            disabled={isEvolving}
+            onClick={onRunEvolution}
+            title="Запустить безопасную Git-эволюцию под контролем Главного ИИ-Мэра"
+          >
+            {isEvolving ? "🧬 Проверка..." : "🧬 Эволюция"}
+          </button>
+
+          <button
+            type="button"
+            className={`ctrl-btn primary ${isMessengerOpen ? "active" : ""}`}
+            onClick={onToggleMessenger}
+          >
+            ✉ Чат
+          </button>
+        </div>
+      </div>
+
+      {/* Expandable 3-Tab Academy / Mayor / Scheduler Drawer */}
+      {academyOpen && (
+        <div className="paris-glass lessons-popover" aria-label="Панель Академии и Главного ИИ-Мэра">
+          <div className="popover-header">
+            <div className="popover-tabs">
+              <button
+                type="button"
+                className={`popover-tab-btn ${activeTab === "rules" ? "active" : ""}`}
+                onClick={() => setActiveTab("rules")}
+              >
+                Правила ({stats.total_lessons ?? lessons.length})
+              </button>
+              <button
+                type="button"
+                className={`popover-tab-btn ${activeTab === "evolutions" ? "active" : ""}`}
+                onClick={() => setActiveTab("evolutions")}
+              >
+                Мэр ({evolutions.length})
+              </button>
+              <button
+                type="button"
+                className={`popover-tab-btn ${activeTab === "schedules" ? "active" : ""}`}
+                onClick={() => setActiveTab("schedules")}
+              >
+                Расписание и Связь
+              </button>
+            </div>
+            <button
+              type="button"
+              className="mini-close-btn"
+              onClick={() => setAcademyOpen(false)}
+            >
+              ✕
+            </button>
+          </div>
+
+          {activeTab === "rules" && (
+            <div className="popover-list">
+              {lessons.map((lesson) => (
+                <div
+                  key={lesson.id}
+                  className="popover-lesson-item"
+                  style={{ borderLeftColor: lesson.building_color || "#2563eb" }}
+                >
+                  <div className="popover-lesson-meta">
+                    <span>
+                      {lesson.agent_name} • {lesson.category || lesson.building_name}
+                      {lesson.source === "user_correction" ? " • Поправка" : ""}
+                    </span>
+                    <span>{lesson.created_at}</span>
+                  </div>
+                  <p>{lesson.insight}</p>
+                </div>
+              ))}
+            </div>
+          )}
+
+          {activeTab === "evolutions" && (
+            <div className="popover-list">
+              <div className="evo-quota-banner">
+                <span>
+                  Авто-лимит: {evolutionQuota.auto_used_today ?? 0}/{evolutionQuota.auto_max_daily ?? 2} в сутки
+                </span>
+                <span>Git: {evolutionQuota.current_commit || "не готов"}</span>
+              </div>
+              {evolutions.length === 0 ? (
+                <div className="messenger-empty">
+                  Пока нет циклов эволюции. Нажмите «🧬 Эволюция» в верхней панели.
+                </div>
+              ) : (
+                evolutions.map((evo) => (
+                  <div key={evo.id} className="popover-lesson-item" style={{ borderLeftColor: "#d97706" }}>
+                    <div className="popover-lesson-meta">
+                      <span>
+                        {evo.branch_name} • <strong>{evo.status}</strong>
+                      </span>
+                      <span>{evo.created_at}</span>
+                    </div>
+                    <p>
+                      <strong>{evo.title}</strong> — {evo.mayor_verdict}
+                    </p>
+                    {evo.can_rollback && (
+                      <div style={{ marginTop: 6 }}>
+                        <button
+                          type="button"
+                          className="rollback-inline-btn"
+                          onClick={() => onRollbackEvolution(evo.id)}
+                        >
+                          ⏪ Откатить к {evo.prev_commit?.slice(0, 7)}
+                        </button>
+                      </div>
+                    )}
+                  </div>
+                ))
+              )}
+            </div>
+          )}
+
+          {activeTab === "schedules" && (
+            <div className="popover-list">
+              {schedules.map((sch) => (
+                <div key={sch.id} className="popover-lesson-item" style={{ borderLeftColor: "#059669" }}>
+                  <div className="popover-lesson-meta">
+                    <span>
+                      {sch.building_name} • {sch.schedule_time}
+                    </span>
+                    <button
+                      type="button"
+                      className="rollback-inline-btn"
+                      onClick={() => onRunScheduleNow(sch.id)}
+                    >
+                      ▶ Запустить
+                    </button>
+                  </div>
+                  <p>
+                    <strong>{sch.name}</strong>: {sch.task_template}
+                  </p>
+                </div>
+              ))}
+
+              <div className="integrations-status-box">
+                <div>
+                  <strong>Интеграции (.env):</strong>
+                </div>
+                <div className="integration-pills">
+                  <span className="int-pill ok">Веб-поиск: {integrations.web_search || "live-open-web"}</span>
+                  <span className={`int-pill ${integrations.openai_configured ? "ok" : "warn"}`}>
+                    OpenAI: {integrations.openai_configured ? "Подключён" : "Синтез (нет ключа)"}
+                  </span>
+                  <span className={`int-pill ${integrations.telegram_ready ? "ok" : "warn"}`}>
+                    Telegram: {integrations.telegram_ready ? "Активен" : "Не задан токен"}
+                  </span>
+                  <span className={`int-pill ${integrations.discord_outbound_ready ? "ok" : "warn"}`}>
+                    Discord: {integrations.discord_two_way_ready ? "2-сторонний" : integrations.discord_outbound_ready ? "Webhook" : "Не задан"}
+                  </span>
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+    </header>
+  );
+}

@@ -1,0 +1,7 @@
+backend/.venv/
+backend/__pycache__/
+backend/city.db
+backend/.env
+frontend/node_modules/
+frontend/dist/
+.evo-worktree/
