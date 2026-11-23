@@ -6,7 +6,9 @@ import {
   SHARED_GEOMETRIES,
   SHARED_MATERIALS,
   getAwningMaterial,
+  getCyberAccent,
   getMonitorMaterial,
+  getNeonMaterial,
   getRugMaterial,
 } from "../scene/sharedAssets";
 import AcademyStands from "./AcademyStands";
@@ -441,6 +443,8 @@ export default function HaussmannBuilding({
   const depth = meta.depth;
   const doorSign = meta.bank === "north" ? 1 : -1;
   const wallWingWidth = (width - 3.6) / 2;
+  const neonColor = getCyberAccent(building.name, building.color);
+  const neonMat = useMemo(() => getNeonMaterial(neonColor), [neonColor]);
 
   const upperRef = useRef();
 
@@ -490,10 +494,10 @@ export default function HaussmannBuilding({
         document.body.style.cursor = "auto";
       }}
     >
-      {/* Stone terrace plinth */}
+      {/* Basalt cyber terrace plinth */}
       <mesh position={[0, 0.08, 0]} receiveShadow>
         <boxGeometry args={[width + 1.4, 0.16, depth + 1.4]} />
-        <meshStandardMaterial color="#dfd4bf" roughness={0.86} />
+        <meshStandardMaterial color="#1a202c" roughness={0.62} metalness={0.35} />
       </mesh>
 
       {/* French Oak Parquet Floor */}
@@ -543,9 +547,20 @@ export default function HaussmannBuilding({
         <boxGeometry args={[wallWingWidth, 1.25, 0.35]} />
       </mesh>
 
+      {/* Glowing Cyber Ground-Floor Shopfront Windows */}
+      {[-1, 1].map((side) => (
+        <mesh
+          key={`shop-${side}`}
+          position={[side * (width / 2 - wallWingWidth / 2), 0.82, doorSign * (depth / 2 + 0.02)]}
+        >
+          <boxGeometry args={[Math.max(1.2, wallWingWidth - 1.1), 0.68, 0.08]} />
+          <meshBasicMaterial color={neonColor} transparent opacity={0.48} toneMapped={false} />
+        </mesh>
+      ))}
+
       <DepartmentInterior
         name={building.name}
-        color={building.color}
+        color={neonColor}
         doorSign={doorSign}
         academy={building.name === "Академия" ? academy : null}
       />
@@ -565,12 +580,27 @@ export default function HaussmannBuilding({
         <mesh position={[0, 1.45, 0]} material={SHARED_MATERIALS.limestoneTrim}>
           <boxGeometry args={[width + 0.34, 0.24, depth + 0.34]} />
         </mesh>
+        <mesh position={[0, 1.48, 0]} material={neonMat}>
+          <boxGeometry args={[width + 0.4, 0.07, depth + 0.4]} />
+        </mesh>
         <mesh position={[0, 3.88, 0]} material={SHARED_MATERIALS.limestoneTrim}>
           <boxGeometry args={[width + 0.2, 0.14, depth + 0.2]} />
         </mesh>
         <mesh position={[0, 6.82, 0]} material={SHARED_MATERIALS.limestoneTrim}>
           <boxGeometry args={[width + 0.52, 0.34, depth + 0.52]} />
         </mesh>
+        <mesh position={[0, 6.86, 0]} material={neonMat}>
+          <boxGeometry args={[width + 0.58, 0.08, depth + 0.58]} />
+        </mesh>
+        {[-1, 1].map((sx) => (
+          <mesh
+            key={`edge-${sx}`}
+            position={[sx * (width / 2 + 0.03), 4.15, doorSign * (depth / 2 + 0.03)]}
+            material={neonMat}
+          >
+            <boxGeometry args={[0.08, 5.3, 0.08]} />
+          </mesh>
+        ))}
 
         <group position={[0, 1.25, doorSign * (depth / 2 + 0.08)]}>
           <mesh position={[-1.85, 0, 0]} material={SHARED_MATERIALS.limestoneTrim}>
@@ -582,6 +612,9 @@ export default function HaussmannBuilding({
           <mesh position={[0, 1.15, 0]} material={SHARED_MATERIALS.limestoneTrim}>
             <boxGeometry args={[4.1, 0.32, 0.32]} />
           </mesh>
+          <mesh position={[0, 1.18, doorSign * 0.16]} material={neonMat}>
+            <boxGeometry args={[4.1, 0.07, 0.05]} />
+          </mesh>
         </group>
 
         <InstancedWindows windowCols={windowCols} depth={depth} doorSign={doorSign} />
@@ -589,7 +622,7 @@ export default function HaussmannBuilding({
         <mesh
           position={[0, 2.38, doorSign * (depth / 2 + 0.72)]}
           rotation={[doorSign * 0.36, 0, 0]}
-          material={getAwningMaterial(building.color)}
+          material={getAwningMaterial(neonColor)}
           castShadow
         >
           <boxGeometry args={[4.5, 0.16, 1.6]} />
@@ -638,7 +671,7 @@ export default function HaussmannBuilding({
         position={[0, 11.4, 0]}
         title={signTitle}
         subtitle={`Агентов: ${building.total_agents ?? 7} (${building.active_agents ?? 0} акт.)`}
-        color={building.color}
+        color={neonColor}
         hidden={isCutaway}
       />
     </group>

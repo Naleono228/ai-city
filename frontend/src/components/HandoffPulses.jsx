@@ -2,11 +2,13 @@ import { useEffect, useMemo, useRef } from "react";
 import { useFrame } from "@react-three/fiber";
 import * as THREE from "three";
 import { PARIS_BUILDINGS } from "../scene/pathfinding";
+import { getCyberAccent } from "../scene/sharedAssets";
 
-const MAX_PULSES = 16;
+const MAX_PULSES = 18;
 const TRAIL_LEN = 6;
 const TOTAL_INSTANCES = MAX_PULSES * TRAIL_LEN;
-const PULSE_DURATION = 1.6;
+const PULSE_DURATION = 1.65;
+const MAYOR_CORE_POS = new THREE.Vector3(0, 26.8, 0);
 
 function resolveAnchor(agentId, buildingName, agentPositionsRef) {
   if (agentId != null) {
@@ -15,32 +17,70 @@ function resolveAnchor(agentId, buildingName, agentPositionsRef) {
       return new THREE.Vector3(pos.x, 1.7, pos.z);
     }
   }
-  if (buildingName === "Мэрия") {
-    return new THREE.Vector3(0, 12.5, 0);
+  if (buildingName === "Мэрия" || !buildingName) {
+    return MAYOR_CORE_POS.clone();
   }
   const b = PARIS_BUILDINGS[buildingName];
   if (b) {
-    return new THREE.Vector3(b.x, 2.5, b.z);
+    return new THREE.Vector3(b.x, 8.8, b.z);
   }
-  return new THREE.Vector3(0, 4.0, 0);
+  return MAYOR_CORE_POS.clone();
+}
+
+function makeArcCtrl(from, to, lift = 5.5) {
+  const dist = from.distanceTo(to);
+  return from
+    .clone()
+    .add(to)
+    .multiplyScalar(0.5)
+    .add(new THREE.Vector3(0, lift + dist * 0.14, 0));
 }
 
 /**
- * Renders smooth glowing quadratic-Bezier trail pulses between agents and buildings on handoffs.
+ * Persistent semi-transparent energy arcs from the Mayor Core (0, 26.8, 0) to all 5 districts
+ * plus animated glowing data packets for handoffs, tasks, rules, and ambient telemetry.
  */
-export default function HandoffPulses({ handoffs = [], agentPositionsRef }) {
+export default function HandoffPulses({
+  handoffs = [],
+  tasks = [],
+  lessons = [],
+  agentPositionsRef,
+}) {
   const meshRef = useRef();
   const seededRef = useRef(false);
-  const seenIdsRef = useRef(new Set());
+  const seenHandoffsRef = useRef(new Set());
+  const seenTasksRef = useRef(new Map());
+  const seenLessonsRef = useRef(new Set());
   const activePulsesRef = useRef([]);
+  const ambientTimerRef = useRef(0);
+  const ambientIndexRef = useRef(0);
 
-  const sphereGeo = useMemo(() => new THREE.SphereGeometry(0.32, 8, 6), []);
+  const energyArcs = useMemo(() => {
+    return Object.entries(PARIS_BUILDINGS).map(([name, meta]) => {
+      const to = new THREE.Vector3(meta.x, 8.8, meta.z);
+      const ctrl = makeArcCtrl(MAYOR_CORE_POS, to, 4.5);
+      const curve = new THREE.QuadraticBezierCurve3(MAYOR_CORE_POS.clone(), ctrl, to);
+      const geo = new THREE.TubeGeometry(curve, 26, 0.06, 6, false);
+      const color = getCyberAccent(name, meta.color);
+      const mat = new THREE.MeshBasicMaterial({
+        color,
+        transparent: true,
+        opacity: 0.28,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        toneMapped: false,
+      });
+      return { name, to, ctrl, color, geo, mat };
+    });
+  }, []);
+
+  const sphereGeo = useMemo(() => new THREE.SphereGeometry(0.34, 8, 6), []);
   const pulseMat = useMemo(
     () =>
       new THREE.MeshBasicMaterial({
         color: "#ffffff",
         transparent: true,
-        opacity: 0.95,
+        opacity: 0.98,
         blending: THREE.AdditiveBlending,
         depthWrite: false,
         toneMapped: false,
@@ -65,46 +105,79 @@ export default function HandoffPulses({ handoffs = [], agentPositionsRef }) {
     return () => {
       sphereGeo.dispose();
       pulseMat.dispose();
+      energyArcs.forEach((arc) => {
+        arc.geo.dispose();
+        arc.mat.dispose();
+      });
     };
-  }, [sphereGeo, pulseMat]);
+  }, [sphereGeo, pulseMat, energyArcs]);
+
+  const pushPulse = (from, ctrl, to, colorHex) => {
+    const pulses = activePulsesRef.current;
+    if (pulses.length >= MAX_PULSES) {
+      pulses.shift();
+    }
+    pulses.push({
+      from,
+      ctrl,
+      to,
+      color: new THREE.Color(colorHex || "#22d3ee"),
+      age: 0,
+    });
+  };
 
   useEffect(() => {
     if (!seededRef.current) {
       seededRef.current = true;
-      handoffs.forEach((h) => seenIdsRef.current.add(h.id));
+      handoffs.forEach((h) => seenHandoffsRef.current.add(h.id));
+      tasks.forEach((t) => seenTasksRef.current.set(t.id, t.status));
+      lessons.forEach((l) => seenLessonsRef.current.add(l.id));
       return;
     }
 
     for (const h of handoffs) {
-      if (seenIdsRef.current.has(h.id)) continue;
-      seenIdsRef.current.add(h.id);
-      if (seenIdsRef.current.size > 200) {
-        const first = seenIdsRef.current.values().next().value;
-        seenIdsRef.current.delete(first);
+      if (seenHandoffsRef.current.has(h.id)) continue;
+      seenHandoffsRef.current.add(h.id);
+      if (seenHandoffsRef.current.size > 200) {
+        const first = seenHandoffsRef.current.values().next().value;
+        seenHandoffsRef.current.delete(first);
       }
-
       const from = resolveAnchor(h.from_agent_id, h.from_building, agentPositionsRef);
       const to = resolveAnchor(h.to_agent_id, h.to_building, agentPositionsRef);
-      const dist = from.distanceTo(to);
-      const ctrl = from
-        .clone()
-        .add(to)
-        .multiplyScalar(0.5)
-        .add(new THREE.Vector3(0, 4.0 + dist * 0.15, 0));
-
-      const pulses = activePulsesRef.current;
-      if (pulses.length >= MAX_PULSES) {
-        pulses.shift();
-      }
-      pulses.push({
-        from,
-        ctrl,
-        to,
-        color: new THREE.Color(h.color || "#f5c542"),
-        age: 0,
-      });
+      const lift = h.from_building === "Мэрия" || h.to_building === "Мэрия" ? 4.5 : 4.0;
+      const accent = h.color || getCyberAccent(h.to_building || h.from_building, "#22d3ee");
+      pushPulse(from, makeArcCtrl(from, to, lift), to, accent);
     }
-  }, [handoffs, agentPositionsRef]);
+
+    for (const t of tasks) {
+      const prevStatus = seenTasksRef.current.get(t.id);
+      if (prevStatus === t.status) continue;
+      seenTasksRef.current.set(t.id, t.status);
+      const bName = t.building_name || "Академия";
+      const meta = PARIS_BUILDINGS[bName];
+      if (!meta) continue;
+      const deptPos = new THREE.Vector3(meta.x, 8.8, meta.z);
+      const accent = getCyberAccent(bName);
+      if (t.status === "done") {
+        // Report travels from district back up to Mayor Core
+        pushPulse(deptPos, makeArcCtrl(deptPos, MAYOR_CORE_POS, 4.5), MAYOR_CORE_POS.clone(), accent);
+      } else if (prevStatus === undefined) {
+        // New task dispatched from Mayor Core to district
+        pushPulse(MAYOR_CORE_POS.clone(), makeArcCtrl(MAYOR_CORE_POS, deptPos, 4.5), deptPos, accent);
+      }
+    }
+
+    for (const l of lessons) {
+      if (seenLessonsRef.current.has(l.id)) continue;
+      seenLessonsRef.current.add(l.id);
+      const bName = l.building_name || l.category || "Академия";
+      const meta = PARIS_BUILDINGS[bName] || PARIS_BUILDINGS["Академия"];
+      const deptPos = new THREE.Vector3(meta.x, 8.8, meta.z);
+      const acadMeta = PARIS_BUILDINGS["Академия"];
+      const acadPos = new THREE.Vector3(acadMeta.x, 8.8, acadMeta.z);
+      pushPulse(deptPos, makeArcCtrl(deptPos, acadPos, 4.5), acadPos, "#22d3ee");
+    }
+  }, [handoffs, tasks, lessons, agentPositionsRef]);
 
   useFrame((_, delta) => {
     const mesh = meshRef.current;
@@ -112,6 +185,17 @@ export default function HandoffPulses({ handoffs = [], agentPositionsRef }) {
 
     const dt = Math.min(delta, 0.05);
     const pulses = activePulsesRef.current;
+
+    // Gentle ambient neural pulse along one of the 5 Mayor arcs every ~4.2s
+    ambientTimerRef.current += dt;
+    if (ambientTimerRef.current >= 4.2 && energyArcs.length > 0) {
+      ambientTimerRef.current = 0;
+      const arc = energyArcs[ambientIndexRef.current % energyArcs.length];
+      ambientIndexRef.current += 1;
+      if (pulses.length < MAX_PULSES - 2) {
+        pushPulse(MAYOR_CORE_POS.clone(), arc.ctrl.clone(), arc.to.clone(), arc.color);
+      }
+    }
 
     for (let i = pulses.length - 1; i >= 0; i -= 1) {
       pulses[i].age += dt;
@@ -146,7 +230,7 @@ export default function HandoffPulses({ handoffs = [], agentPositionsRef }) {
         p2.copy(pulse.to).multiplyScalar(k * k);
         pos.copy(p0).add(p1).add(p2);
 
-        const s = (1 - j / TRAIL_LEN) * (0.6 + 0.4 * Math.sin(Math.PI * k));
+        const s = (1 - j / TRAIL_LEN) * (0.65 + 0.4 * Math.sin(Math.PI * k));
         mat.compose(pos, quat, scale.set(s, s, s));
         mesh.setMatrixAt(instIdx, mat);
         mesh.setColorAt(instIdx, pulse.color);
@@ -161,10 +245,15 @@ export default function HandoffPulses({ handoffs = [], agentPositionsRef }) {
   });
 
   return (
-    <instancedMesh
-      ref={meshRef}
-      args={[sphereGeo, pulseMat, TOTAL_INSTANCES]}
-      frustumCulled={false}
-    />
+    <group>
+      {energyArcs.map((arc) => (
+        <mesh key={arc.name} geometry={arc.geo} material={arc.mat} />
+      ))}
+      <instancedMesh
+        ref={meshRef}
+        args={[sphereGeo, pulseMat, TOTAL_INSTANCES]}
+        frustumCulled={false}
+      />
+    </group>
   );
 }

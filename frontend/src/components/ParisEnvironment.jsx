@@ -4,8 +4,10 @@ import * as THREE from "three";
 import cityEvolutions from "../scene/cityEvolutions.json";
 import {
   ATMOSPHERE_STATE,
+  SHARED_GEOMETRIES,
   SHARED_MATERIALS,
   cloudMaterial,
+  holoPylonTexture,
   seineStreakTexture,
   seineWaterTexture,
 } from "../scene/sharedAssets";
@@ -454,32 +456,38 @@ function Bridge({ x }) {
     <group position={[x, 0, 0]}>
       <mesh position={[0, 0.56, 0]} castShadow receiveShadow>
         <boxGeometry args={[5.4, 0.36, 12.8]} />
-        <meshStandardMaterial color="#e5dac6" roughness={0.78} />
+        <meshStandardMaterial color="#252e42" roughness={0.62} metalness={0.35} />
       </mesh>
       <mesh position={[-2.5, 1.0, 0]} castShadow>
         <boxGeometry args={[0.34, 0.65, 12.8]} />
-        <meshStandardMaterial color="#f2eadc" roughness={0.75} />
+        <meshStandardMaterial color="#334155" roughness={0.55} metalness={0.42} />
       </mesh>
       <mesh position={[2.5, 1.0, 0]} castShadow>
         <boxGeometry args={[0.34, 0.65, 12.8]} />
-        <meshStandardMaterial color="#f2eadc" roughness={0.75} />
+        <meshStandardMaterial color="#334155" roughness={0.55} metalness={0.42} />
       </mesh>
+      {[-2.5, 2.5].map((rx) => (
+        <mesh key={`rail-${rx}`} position={[rx, 1.35, 0]}>
+          <boxGeometry args={[0.08, 0.08, 12.8]} />
+          <meshBasicMaterial color="#22d3ee" toneMapped={false} />
+        </mesh>
+      ))}
       {[-5.6, 0, 5.6].map((pz, idx) => (
         <group key={idx}>
           <mesh position={[-2.5, 1.15, pz]} castShadow>
             <boxGeometry args={[0.56, 0.95, 0.56]} />
-            <meshStandardMaterial color="#efe5d2" roughness={0.75} />
+            <meshStandardMaterial color="#3d4b66" roughness={0.55} metalness={0.35} />
           </mesh>
           <mesh position={[2.5, 1.15, pz]} castShadow>
             <boxGeometry args={[0.56, 0.95, 0.56]} />
-            <meshStandardMaterial color="#efe5d2" roughness={0.75} />
+            <meshStandardMaterial color="#3d4b66" roughness={0.55} metalness={0.35} />
           </mesh>
         </group>
       ))}
       {[-2.4, 2.4].map((ax, idx) => (
         <mesh key={idx} position={[ax, 0.08, 0]} rotation={[0, Math.PI / 2, 0]}>
-          <torusGeometry args={[4.4, 0.24, 8, 22, Math.PI]} />
-          <meshStandardMaterial color="#d2c4ac" roughness={0.82} />
+          <torusGeometry args={[4.4, 0.2, 8, 24, Math.PI]} />
+          <meshBasicMaterial color="#22d3ee" toneMapped={false} />
         </mesh>
       ))}
     </group>
@@ -507,31 +515,31 @@ function SouthFountainPark() {
       ))}
       <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.04, 0]} receiveShadow>
         <circleGeometry args={[5.4, 28]} />
-        <meshStandardMaterial color="#f0e7d6" roughness={0.86} />
+        <meshStandardMaterial color="#1f2738" roughness={0.72} metalness={0.25} />
       </mesh>
       <mesh position={[0, 0.34, 0]} castShadow receiveShadow>
         <cylinderGeometry args={[2.5, 2.7, 0.65, 24]} />
-        <meshStandardMaterial color="#f5ede0" roughness={0.72} />
+        <meshStandardMaterial color="#2b364d" roughness={0.58} metalness={0.35} />
       </mesh>
       <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.64, 0]}>
         <circleGeometry args={[2.18, 24]} />
-        <meshStandardMaterial color="#42a9d6" roughness={0.16} metalness={0.22} />
+        <meshStandardMaterial color="#06b6d4" emissive="#0891b2" emissiveIntensity={0.75} roughness={0.14} metalness={0.35} />
       </mesh>
       <mesh position={[0, 1.05, 0]} castShadow>
         <cylinderGeometry args={[0.38, 0.58, 1.15, 12]} />
-        <meshStandardMaterial color="#ebe2d0" roughness={0.75} />
+        <meshStandardMaterial color="#334155" roughness={0.55} metalness={0.4} />
       </mesh>
       <mesh position={[0, 1.65, 0]} castShadow>
         <cylinderGeometry args={[1.1, 0.65, 0.25, 18]} />
-        <meshStandardMaterial color="#f5ede0" roughness={0.72} />
+        <meshStandardMaterial color="#2b364d" roughness={0.55} metalness={0.4} />
       </mesh>
       <mesh position={[0, 2.05, 0]} castShadow>
         <cylinderGeometry args={[0.18, 0.28, 0.7, 10]} />
-        <meshStandardMaterial color="#ebe2d0" roughness={0.75} />
+        <meshStandardMaterial color="#334155" roughness={0.55} metalness={0.4} />
       </mesh>
       <mesh ref={sprayRef} position={[0, 2.65, 0]}>
         <coneGeometry args={[0.48, 0.95, 10]} />
-        <meshBasicMaterial color="#bae6fd" transparent opacity={0.78} />
+        <meshBasicMaterial color="#67e8f9" transparent opacity={0.85} toneMapped={false} />
       </mesh>
     </group>
   );
@@ -676,8 +684,79 @@ function InstancedStreetsAndCrosswalks() {
       </instancedMesh>
       <instancedMesh ref={zebraRef} args={[null, null, 24]}>
         <planeGeometry args={[1, 1]} />
-        <meshBasicMaterial color="#fcfaf5" transparent opacity={0.85} />
+        <meshBasicMaterial color="#38bdf8" transparent opacity={0.92} toneMapped={false} />
       </instancedMesh>
+    </group>
+  );
+}
+
+const HOLO_PYLON_SPOTS = [
+  [-38, -11.3],
+  [-14, -11.3],
+  [14, -11.3],
+  [38, -11.3],
+  [-38, 11.3],
+  [-14, 11.3],
+  [14, 11.3],
+  [38, 11.3],
+];
+
+function InstancedHoloPylons() {
+  const baseRef = useRef();
+  const frameRef = useRef();
+  const screenRef = useRef();
+  const screenMat = useMemo(
+    () =>
+      new THREE.MeshBasicMaterial({
+        map: holoPylonTexture,
+        transparent: true,
+        opacity: 0.9,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+        toneMapped: false,
+      }),
+    []
+  );
+
+  useEffect(() => () => screenMat.dispose(), [screenMat]);
+
+  useLayoutEffect(() => {
+    const dummy = new THREE.Object3D();
+    HOLO_PYLON_SPOTS.forEach(([px, pz], i) => {
+      dummy.rotation.set(0, 0, 0);
+      dummy.scale.set(1, 1, 1);
+
+      dummy.position.set(px, 0.14, pz);
+      dummy.updateMatrix();
+      baseRef.current?.setMatrixAt(i, dummy.matrix);
+
+      dummy.position.set(px, 1.75, pz);
+      dummy.updateMatrix();
+      frameRef.current?.setMatrixAt(i, dummy.matrix);
+
+      dummy.position.set(px, 1.78, pz);
+      dummy.updateMatrix();
+      screenRef.current?.setMatrixAt(i, dummy.matrix);
+    });
+    if (baseRef.current) baseRef.current.instanceMatrix.needsUpdate = true;
+    if (frameRef.current) frameRef.current.instanceMatrix.needsUpdate = true;
+    if (screenRef.current) screenRef.current.instanceMatrix.needsUpdate = true;
+  }, []);
+
+  return (
+    <group>
+      <instancedMesh
+        ref={baseRef}
+        args={[SHARED_GEOMETRIES.pylonBase, SHARED_MATERIALS.wroughtIron, HOLO_PYLON_SPOTS.length]}
+      />
+      <instancedMesh
+        ref={frameRef}
+        args={[SHARED_GEOMETRIES.pylonFrame, SHARED_MATERIALS.darkServer, HOLO_PYLON_SPOTS.length]}
+      />
+      <instancedMesh
+        ref={screenRef}
+        args={[SHARED_GEOMETRIES.pylonScreen, screenMat, HOLO_PYLON_SPOTS.length]}
+      />
     </group>
   );
 }
@@ -705,10 +784,10 @@ export default function ParisEnvironment() {
       <StarField />
       <DriftingClouds />
 
-      {/* Parisian ground terrain */}
+      {/* Cyberpunk ground terrain */}
       <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, -0.02, 0]} receiveShadow>
         <planeGeometry args={[175, 175]} />
-        <meshStandardMaterial color="#ebe2d0" roughness={0.92} />
+        <meshStandardMaterial color="#111520" roughness={0.88} />
       </mesh>
 
       {/* River Seine channel with animated wave displacement & streak layer */}
@@ -721,22 +800,31 @@ export default function ParisEnvironment() {
           ref={streakMatRef}
           map={seineStreakTexture}
           transparent
-          opacity={0.25}
+          opacity={0.45}
           blending={THREE.AdditiveBlending}
           depthWrite={false}
+          toneMapped={false}
         />
       </mesh>
 
       <SeineCruiseBoat />
 
-      {/* North & South stone quays + wrought iron river railings */}
+      {/* North & South cyber basalt quays + neon turquoise rim strips */}
       <mesh position={[0, 0.14, -6.3]} receiveShadow>
         <boxGeometry args={[175, 0.36, 1.8]} />
-        <meshStandardMaterial color="#dfd4be" roughness={0.85} />
+        <meshStandardMaterial color="#1c2333" roughness={0.75} metalness={0.22} />
       </mesh>
       <mesh position={[0, 0.14, 6.3]} receiveShadow>
         <boxGeometry args={[175, 0.36, 1.8]} />
-        <meshStandardMaterial color="#dfd4be" roughness={0.85} />
+        <meshStandardMaterial color="#1c2333" roughness={0.75} metalness={0.22} />
+      </mesh>
+      <mesh position={[0, 0.34, -5.45]}>
+        <boxGeometry args={[175, 0.06, 0.1]} />
+        <meshBasicMaterial color="#22d3ee" toneMapped={false} />
+      </mesh>
+      <mesh position={[0, 0.34, 5.45]}>
+        <boxGeometry args={[175, 0.06, 0.1]} />
+        <meshBasicMaterial color="#22d3ee" toneMapped={false} />
       </mesh>
       <mesh position={[0, 0.56, -5.65]} material={SHARED_MATERIALS.wroughtIron}>
         <boxGeometry args={[175, 0.08, 0.08]} />
@@ -750,23 +838,32 @@ export default function ParisEnvironment() {
       <Bridge x={26} />
       <mesh position={[0, 0.36, -8.5]} castShadow receiveShadow>
         <boxGeometry args={[6.4, 0.44, 6.0]} />
-        <meshStandardMaterial color="#e0d5c0" roughness={0.8} />
+        <meshStandardMaterial color="#1f2738" roughness={0.72} metalness={0.25} />
       </mesh>
       <mesh position={[0, 0.36, 8.5]} castShadow receiveShadow>
         <boxGeometry args={[6.4, 0.44, 6.0]} />
-        <meshStandardMaterial color="#e0d5c0" roughness={0.8} />
+        <meshStandardMaterial color="#1f2738" roughness={0.72} metalness={0.25} />
       </mesh>
 
-      {/* Haussmannian cobblestone boulevards */}
+      {/* Cyberpunk asphalt boulevards + neon guide strips */}
       <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.02, -14]} material={SHARED_MATERIALS.cobblestone} receiveShadow>
         <planeGeometry args={[112, 5.4]} />
       </mesh>
       <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.02, 14]} material={SHARED_MATERIALS.cobblestone} receiveShadow>
         <planeGeometry args={[112, 5.4]} />
       </mesh>
+      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.032, -14]}>
+        <planeGeometry args={[112, 0.14]} />
+        <meshBasicMaterial color="#22d3ee" transparent opacity={0.85} toneMapped={false} />
+      </mesh>
+      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.032, 14]}>
+        <planeGeometry args={[112, 0.14]} />
+        <meshBasicMaterial color="#a855f7" transparent opacity={0.85} toneMapped={false} />
+      </mesh>
 
       {/* Instanced connector avenues and pedestrian zebra crosswalks */}
       <InstancedStreetsAndCrosswalks />
+      <InstancedHoloPylons />
 
       {/* North green parks flanking Академия */}
       <mesh rotation={[-Math.PI / 2, 0, 0]} position={[-15, 0.015, -28]} material={SHARED_MATERIALS.parkGrass} receiveShadow>

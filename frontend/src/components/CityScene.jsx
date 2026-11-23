@@ -39,9 +39,12 @@ function CutawayInteriorLight({ cutawayBuilding }) {
 export default function CityScene({
   buildings = [],
   agents = [],
+  tasks = [],
+  lessons = [],
+  stats = {},
   academy = null,
   handoffs = [],
-  atmosphere = "morning",
+  atmosphere = "night",
   simulation = { speed: 1, paused: false },
   viewMode,
   selectedAgentId,
@@ -54,6 +57,7 @@ export default function CityScene({
   fpsElRef,
   onSelectBuilding,
   onSelectAgent,
+  onSelectMayor,
 }) {
   const hemiRef = useRef();
   const sunRef = useRef();
@@ -120,7 +124,7 @@ export default function CityScene({
         <CutawayInteriorLight cutawayBuilding={cutawayBuilding} />
 
         <ParisEnvironment />
-        <EiffelTower />
+        <EiffelTower stats={stats} onSelectMayor={onSelectMayor} />
 
         {buildings.map((building) => (
           <HaussmannBuilding
@@ -141,7 +145,12 @@ export default function CityScene({
           agentPositionsRef={agentPositionsRef}
         />
 
-        <HandoffPulses handoffs={handoffs} agentPositionsRef={agentPositionsRef} />
+        <HandoffPulses
+          handoffs={handoffs}
+          tasks={tasks}
+          lessons={lessons}
+          agentPositionsRef={agentPositionsRef}
+        />
 
         <CameraController
           viewMode={viewMode}

@@ -1,9 +1,9 @@
 import { useState } from "react";
 
 const ATMOSPHERE_OPTIONS = [
-  { id: "morning", icon: "☀️", label: "Утро" },
-  { id: "sunset", icon: "🌅", label: "Закат" },
-  { id: "night", icon: "🌙", label: "Ночь" },
+  { id: "morning", icon: "🌤️", label: "Кибер-День" },
+  { id: "sunset", icon: "🌆", label: "Неон-Закат" },
+  { id: "night", icon: "🌃", label: "Кибер-Ночь" },
 ];
 
 /**
@@ -100,7 +100,7 @@ export default function TopControlBar({
 
         {/* Right: Unified Controls Cluster */}
         <div className="sim-controls-group">
-          <div className="segmented-track" role="group" aria-label="Атмосфера Парижа">
+          <div className="segmented-track" role="group" aria-label="Атмосфера Киберпанк-Парижа">
             {ATMOSPHERE_OPTIONS.map((opt) => (
               <button
                 key={opt.id}
@@ -108,6 +108,7 @@ export default function TopControlBar({
                 className={`seg-btn ${atmosphere === opt.id ? "active" : ""}`}
                 onClick={() => onChangeAtmosphere?.(opt.id)}
                 title={opt.label}
+                aria-label={opt.label}
               >
                 {opt.icon}
               </button>

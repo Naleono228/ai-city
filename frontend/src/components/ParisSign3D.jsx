@@ -27,33 +27,42 @@ export default function ParisSign3D({
     const h = canvas.height - pad * 2;
     const radius = 20;
 
-    // Subtle soft shadow
+    // Holographic dark obsidian cyber backdrop
     ctx.save();
-    ctx.shadowColor = "rgba(15, 23, 42, 0.25)";
-    ctx.shadowBlur = 16;
-    ctx.shadowOffsetY = 5;
+    ctx.shadowColor = color;
+    ctx.shadowBlur = 18;
     ctx.beginPath();
     ctx.roundRect(pad, pad, w, h, radius);
-    ctx.fillStyle = "rgba(255, 253, 248, 0.96)";
+    ctx.fillStyle = "rgba(7, 13, 28, 0.88)";
     ctx.fill();
     ctx.restore();
 
-    // Brass-and-department border
+    // Subtle horizontal holographic scanlines
+    ctx.save();
+    ctx.beginPath();
+    ctx.roundRect(pad, pad, w, h, radius);
+    ctx.clip();
+    ctx.fillStyle = "rgba(56, 189, 248, 0.06)";
+    for (let sy = pad; sy < pad + h; sy += 8) {
+      ctx.fillRect(pad, sy, w, 2);
+    }
+    ctx.restore();
+
+    // Glowing neon border & corner brackets
     ctx.beginPath();
     ctx.roundRect(pad, pad, w, h, radius);
     ctx.lineWidth = 4;
     ctx.strokeStyle = color;
     ctx.stroke();
 
-    // Colored header ribbon
     ctx.beginPath();
-    ctx.roundRect(pad + 24, pad + 12, w - 48, 8, 4);
+    ctx.roundRect(pad + 24, pad + 12, w - 48, 6, 3);
     ctx.fillStyle = color;
     ctx.fill();
 
-    // Cyrillic title
-    ctx.fillStyle = "#0f172a";
-    ctx.font = '800 42px "Segoe UI", system-ui, -apple-system, sans-serif';
+    // Crisp bright title & glowing neon subtitle
+    ctx.fillStyle = "#f8fafc";
+    ctx.font = '800 40px "Segoe UI", system-ui, -apple-system, sans-serif';
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
     ctx.fillText(title, canvas.width / 2, subtitle ? 82 : 95, w - 40);
@@ -83,12 +92,12 @@ export default function ParisSign3D({
     <group position={position}>
       <mesh position={[0, -height / 2 - 0.55, 0]}>
         <cylinderGeometry args={[0.04, 0.04, 1.1, 6]} />
-        <meshBasicMaterial color={color} transparent opacity={0.65} />
+        <meshBasicMaterial color={color} transparent opacity={0.8} toneMapped={false} />
       </mesh>
       <Billboard follow lockX={false} lockY={false} lockZ={false}>
         <mesh>
           <planeGeometry args={[width, height]} />
-          <meshBasicMaterial map={texture} transparent depthWrite={false} />
+          <meshBasicMaterial map={texture} transparent depthWrite={false} toneMapped={false} />
         </mesh>
       </Billboard>
     </group>

@@ -16,6 +16,7 @@ import AgentLabelsOverlay from "./components/AgentLabelsOverlay";
 import BuildingExitBar from "./components/BuildingExitBar";
 import AcademyPanel from "./components/AcademyPanel";
 import AgentDossier from "./components/AgentDossier";
+import MayorTaskBoard from "./components/MayorTaskBoard";
 import RelayTicker from "./components/RelayTicker";
 import "./features.css";
 import "./panels.css";
@@ -69,6 +70,7 @@ export default function App() {
   const [viewMode, setViewMode] = useState({ type: "city", nonce: 0 });
   const [selectedAgentId, setSelectedAgentId] = useState(null);
   const [dossierAgentId, setDossierAgentId] = useState(null);
+  const [mayorBoardOpen, setMayorBoardOpen] = useState(false);
   const [academyStand, setAcademyStand] = useState(0);
   const [atmosphere, setAtmosphere] = useState(() => defaultAtmosphere());
   const [showBubbles, setShowBubbles] = useState(true);
@@ -244,6 +246,10 @@ export default function App() {
   useEffect(() => {
     function onKeyDown(e) {
       if (e.key === "Escape") {
+        if (mayorBoardOpen) {
+          setMayorBoardOpen(false);
+          return;
+        }
         handleExitToCity();
         return;
       }
@@ -261,7 +267,7 @@ export default function App() {
     }
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [handleExitToCity, activeBuilding?.name, dossierAgentId, academyStand, handleChangeStand]);
+  }, [handleExitToCity, activeBuilding?.name, dossierAgentId, academyStand, handleChangeStand, mayorBoardOpen]);
 
   const handleFocusAgent = useCallback(
     (agentOrId, openDossier = false) => {
@@ -409,6 +415,9 @@ export default function App() {
         <CityScene
           buildings={cityState.buildings}
           agents={cityState.agents}
+          tasks={cityState.tasks}
+          lessons={cityState.lessons}
+          stats={cityState.stats}
           academy={cityState.academy}
           handoffs={cityState.handoffs}
           atmosphere={atmosphere}
@@ -424,6 +433,7 @@ export default function App() {
           fpsElRef={fpsElRef}
           onSelectBuilding={handleSelectBuilding}
           onSelectAgent={handleFocusAgent}
+          onSelectMayor={() => setMayorBoardOpen(true)}
         />
       </SceneErrorBoundary>
 
@@ -518,6 +528,19 @@ export default function App() {
           }}
         />
       )}
+
+      <MayorTaskBoard
+        isOpen={mayorBoardOpen}
+        stats={cityState.stats}
+        tasks={cityState.tasks}
+        pipelines={cityState.pipelines}
+        evolutions={cityState.evolutions}
+        isEvolving={isEvolving}
+        onClose={() => setMayorBoardOpen(false)}
+        onFocusAgent={(id) => handleFocusAgent(id, true)}
+        onRunEvolution={handleRunEvolution}
+        onRollbackEvolution={handleRollbackEvolution}
+      />
 
       {toast && <div className="toast-banner">{toast}</div>}
     </main>

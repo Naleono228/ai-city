@@ -332,21 +332,24 @@ export default function AgentFigures({
       out.copy(root).multiply(pivot).multiply(rotX).multiply(off);
       legsRef.current?.setMatrixAt(i * 2 + 1, out);
 
-      // Arms (left, right)
-      const armSwing = moving
-        ? Math.sin(nav.walkPhase) * 0.45
-        : agent.status === "working"
-          ? -0.45 + Math.sin(t * 8 + agent.id) * 0.08
-          : 0;
+      // Arms (left, right): swing along body when walking, relax at sides when idle standing,
+      // reach forward to keyboard level with subtle typing motion when seated at desk
+      const walkArm = moving ? Math.sin(nav.walkPhase) * 0.48 : 0;
+      const typeSpeed = agent.status === "working" ? 14 : 5;
+      const typeAmp = agent.status === "working" ? 0.12 : 0.05;
+      const typeWave = Math.sin(t * typeSpeed + agent.id) * typeAmp;
+      const leftArmRot = THREE.MathUtils.lerp(-walkArm, -1.26 + typeWave, nav.seatBlend);
+      const rightArmRot = THREE.MathUtils.lerp(walkArm, -1.26 - typeWave, nav.seatBlend);
+      const armReachZ = 0.05 * nav.seatBlend;
       off.makeTranslation(0, -0.16, 0);
 
-      pivot.makeTranslation(-0.27, 0.88 + bobY - seatDrop, 0);
-      rotX.makeRotationX(-armSwing);
+      pivot.makeTranslation(-0.27, 0.88 + bobY - seatDrop, armReachZ);
+      rotX.makeRotationX(leftArmRot);
       out.copy(root).multiply(pivot).multiply(rotX).multiply(off);
       armsRef.current?.setMatrixAt(i * 2, out);
 
-      pivot.makeTranslation(0.27, 0.88 + bobY - seatDrop, 0);
-      rotX.makeRotationX(armSwing);
+      pivot.makeTranslation(0.27, 0.88 + bobY - seatDrop, armReachZ);
+      rotX.makeRotationX(rightArmRot);
       out.copy(root).multiply(pivot).multiply(rotX).multiply(off);
       armsRef.current?.setMatrixAt(i * 2 + 1, out);
 
