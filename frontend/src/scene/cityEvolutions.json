@@ -1,7 +1,8 @@
 {
-  "version": 2,
+  "version": 3,
   "upgrades": [
-    "flowerbeds"
+    "flowerbeds",
+    "art_kiosks"
   ],
-  "last_updated": "2026-11-23 00:21:48"
+  "last_updated": "2026-11-23 22:05:47"
 }
