@@ -3,7 +3,7 @@ const STAND_TABS = [
   { idx: 1, short: "2 ЗАДАЧА", title: "2 · ЗАДАЧА ИЗ ЖИЗНИ" },
   { idx: 2, short: "3 ЭКЗАМЕН", title: "3 · ЭКЗАМЕН (3/3)" },
   { idx: 3, short: "4 ПРОВЕРКА", title: "4 · ПРОВЕРКА" },
-  { idx: 4, short: "5 ИТОГ", title: "5 · ✓ ЗАЧЁТ" },
+  { idx: 4, short: "5 ЗАЧЁТ", title: "5 · ✓ ЗАЧЁТ" },
 ];
 
 /**

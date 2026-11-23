@@ -17,16 +17,16 @@
 }
 
 [data-atmosphere="night"] {
-  --glass-bg: rgba(15, 23, 42, 0.70);
-  --glass-strong: rgba(15, 23, 42, 0.82);
+  --glass-bg: rgba(15, 23, 42, 0.86);
+  --glass-strong: rgba(15, 23, 42, 0.90);
   --glass-track: rgba(255, 255, 255, 0.08);
   --glass-pill-active: rgba(255, 255, 255, 0.16);
   --glass-hover: rgba(255, 255, 255, 0.11);
   --glass-highlight: inset 0 1px 0 rgba(255, 255, 255, 0.14);
-  --border-paris: rgba(255, 255, 255, 0.14);
+  --border-paris: rgba(148, 163, 184, 0.24);
   --shadow-paris: 0 14px 36px -4px rgba(2, 6, 23, 0.48), 0 2px 8px rgba(2, 6, 23, 0.25);
   --text-dark: #f8fafc;
-  --text-muted: #94a3b8;
+  --text-muted: #cbd5e1;
 }
 
 *,
@@ -55,6 +55,7 @@ body,
   height: 100vh;
   height: 100dvh;
   overflow: hidden;
+  color: var(--text-dark);
   background: linear-gradient(180deg, #9ad0f8 0%, #dceefb 100%);
 }
 
@@ -82,6 +83,7 @@ body,
 }
 
 .paris-glass {
+  color: var(--text-dark);
   background: var(--glass-bg);
   backdrop-filter: blur(22px) saturate(180%);
   -webkit-backdrop-filter: blur(22px) saturate(180%);
@@ -1106,6 +1108,39 @@ body,
 }
 
 [data-atmosphere="night"] .origin-badge {
-  background: rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.14);
   color: var(--text-dark);
+}
+
+[data-atmosphere="night"] .evo-quota-banner {
+  background: rgba(180, 83, 9, 0.28);
+  border-color: rgba(251, 191, 36, 0.4);
+  color: #fde68a;
+}
+
+[data-atmosphere="night"] .int-pill.ok {
+  background: rgba(16, 185, 129, 0.22);
+  color: #6ee7b7;
+}
+
+[data-atmosphere="night"] .int-pill.warn {
+  background: rgba(148, 163, 184, 0.22);
+  color: #e2e8f0;
+}
+
+[data-atmosphere="night"] .level-badge {
+  background: rgba(59, 130, 246, 0.25);
+  color: #93c5fd;
+}
+
+[data-atmosphere="night"] .chat-agent-link {
+  filter: brightness(1.35);
+}
+
+[data-atmosphere="night"] .chat-user-name {
+  color: #93c5fd;
+}
+
+[data-atmosphere="night"] .messenger-input::placeholder {
+  color: #94a3b8;
 }
