@@ -976,8 +976,21 @@ body,
 
   .nav-buildings-group::-webkit-scrollbar,
   .channel-tabs::-webkit-scrollbar,
-  .sim-controls-group::-webkit-scrollbar {
+  .sim-controls-group::-webkit-scrollbar,
+  .hud-mini-badges::-webkit-scrollbar {
     display: none;
+  }
+
+  .hud-mini-badges {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    max-width: 100%;
+    scrollbar-width: none;
+    -webkit-overflow-scrolling: touch;
+  }
+
+  .mini-badge {
+    flex-shrink: 0;
   }
 
   .sim-controls-group {
@@ -1040,13 +1053,17 @@ body,
 }
 
 @media (max-width: 600px) {
-  .brand-sub,
-  .fps-badge {
-    display: none;
+  .brand-sub {
+    font-size: 8.5px;
+  }
+
+  .mini-badge {
+    padding: 2px 7px;
+    font-size: 10px;
   }
 
   .mini-badge-lbl {
-    font-size: 9.5px;
+    font-size: 9px;
   }
 
   .ctrl-btn {
