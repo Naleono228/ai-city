@@ -15,6 +15,7 @@ from pydantic import BaseModel, Field
 
 from database import get_db, init_db, seed_db
 from engine import AICityEngine, BUILDING_METADATA, compute_agent_target
+from integrations import detect_network_urls
 from roster import skills_for
 
 engine = AICityEngine()
@@ -78,9 +79,44 @@ class AcademyRunRequest(BaseModel):
     agent_id: int | None = None
 
 
+class BridgeActionRequest(BaseModel):
+    action: str = Field(..., pattern="^(pc_status|screenshot|save_file)$")
+    filename: str | None = Field(default=None, max_length=120)
+    content: str | None = Field(default=None, max_length=200000)
+
+
 @app.get("/api/health")
 async def health_check() -> dict[str, str]:
     return {"status": "ok"}
+
+
+@app.get("/api/view")
+async def get_view_urls() -> dict[str, Any]:
+    urls = detect_network_urls(5173)
+    urls.setdefault("local", "http://localhost:5173")
+    return urls
+
+
+@app.get("/api/bridge/status")
+async def get_bridge_status() -> dict[str, Any]:
+    return await engine.naoki_bridge.health()
+
+
+@app.post("/api/bridge/action")
+async def run_bridge_action(payload: BridgeActionRequest) -> dict[str, Any]:
+    if payload.action == "pc_status":
+        res = await engine.naoki_bridge.get_pc_status()
+    elif payload.action == "screenshot":
+        res = await engine.naoki_bridge.take_screenshot()
+    else:
+        if not (payload.content or "").strip():
+            raise HTTPException(status_code=422, detail="Содержимое файла не может быть пустым.")
+        fname = (payload.filename or "").strip() or f"ai_city_report_{int(time.time())}.md"
+        res = await engine.naoki_bridge.save_report(fname, payload.content or "")
+
+    if not res.get("ok"):
+        raise HTTPException(status_code=502, detail=res.get("error", "Ошибка моста Наоки 2.0"))
+    return res
 
 
 @app.get("/api/state")

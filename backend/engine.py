@@ -23,6 +23,7 @@ from database import append_mayor_dialog, get_db, get_recent_mayor_dialog
 from evolution import EvolutionManager
 from integrations import IntegrationsManager
 from llm_client import TieredLLMClient, extract_json_object
+from naoki_bridge import NaokiBridgeClient
 from pipeline import PipelineManager
 
 logger = logging.getLogger("ai_city.engine")
@@ -357,6 +358,7 @@ class AICityEngine:
 
         self.evolution = EvolutionManager()
         self.integrations = IntegrationsManager()
+        self.naoki_bridge = NaokiBridgeClient()
         self.pipeline = PipelineManager(self)
         self.academy = AcademyManager(self)
 
@@ -1136,11 +1138,100 @@ class AICityEngine:
             "reply": reply_msg,
         }
 
+    async def _try_naoki_bridge_command(
+        self, text: str, post_channel: str = "#разработка"
+    ) -> tuple[bool, str | None]:
+        """Execute safe owner PC commands through Naoki 2.0 local HTTP bridge."""
+        trimmed = (text or "").strip()
+        low = trimmed.lower()
+
+        res: dict[str, Any] | None = None
+        reply_text = ""
+
+        if re.match(r"^(?:/pc_status|статус\s+пк|проверь(?:те)?\s+пк|состояние\s+пк)$", low):
+            res = await self.naoki_bridge.get_pc_status()
+            if res.get("ok"):
+                reply_text = f"🖥 Через Наоки 2.0:\n{res.get('status_text', '')[:650]}"
+            else:
+                reply_text = f"⚠️ Наоки 2.0 мост: {res.get('error', 'ошибка статуса ПК')}"
+
+        elif re.match(r"^(?:/pc_screen|скриншот(?:\s+пк)?|сделай\s+скриншот(?:\s+пк)?)$", low):
+            res = await self.naoki_bridge.take_screenshot()
+            if res.get("ok"):
+                reply_text = f"📸 Скриншот ПК сохранён через Наоки 2.0: {res.get('path')}"
+            else:
+                reply_text = f"⚠️ Наоки 2.0 мост: {res.get('error', 'не удалось сделать скриншот')}"
+
+        else:
+            m_save = re.match(
+                r"^(?:/save_report|сохрани(?:те)?\s+(?:последний\s+)?отч[её]т(?:\s+в\s+файл)?)(?:\s*[:\-]?\s*(.+))?$",
+                trimmed,
+                re.I | re.S,
+            )
+            if not m_save:
+                return False, None
+
+            arg = (m_save.group(1) or "").strip()
+            filename = ""
+            content = ""
+            if arg:
+                parts = arg.split(None, 1)
+                if "." in parts[0] and len(parts[0]) <= 80:
+                    filename = parts[0]
+                    content = parts[1].strip() if len(parts) > 1 else ""
+                else:
+                    content = arg
+
+            if not content:
+                async with get_db() as db:
+                    t_row = await (
+                        await db.execute(
+                            "SELECT id, title, result FROM tasks WHERE status = 'done' ORDER BY id DESC LIMIT 1"
+                        )
+                    ).fetchone()
+                if not t_row or not (t_row["result"] or "").strip():
+                    return True, "⚠️ Нет готового отчёта в city.db и не передан текст для сохранения."
+                filename = filename or f"task_{t_row['id']}_report.md"
+                content = f"# {t_row['title']}\n\n{t_row['result']}\n"
+            else:
+                filename = filename or f"ai_city_note_{datetime.now().strftime('%Y%m%d_%H%M%S')}.md"
+
+            res = await self.naoki_bridge.save_report(filename, content)
+            if res.get("ok"):
+                reply_text = f"📁 Файл сохранён через Наоки 2.0: {res.get('path')}"
+            else:
+                reply_text = f"⚠️ Наоки 2.0 мост: {res.get('error', 'ошибка сохранения файла')}"
+
+        async with get_db() as db:
+            await self._post_message(
+                db,
+                post_channel,
+                reply_text,
+                agent_id=None,
+                sender_name="Главный ИИ-Мэр",
+                sender_role="Supervisor",
+                origin="mayor",
+            )
+            await db.commit()
+        return True, reply_text
+
     async def handle_city_chat(self, channel: str, text: str) -> dict[str, Any]:
         """Entrypoint for /api/chat: #все routes non-rule messages through lightweight Mayor router."""
         clean_channel = channel if channel in (*CHANNEL_TO_BUILDING.keys(), "#все") else "#все"
         trimmed = text.strip()
         is_rule, _ = self._is_rule_message(trimmed)
+
+        if not is_rule:
+            handled, _bridge_reply = await self._try_naoki_bridge_command(
+                trimmed, post_channel=(clean_channel if clean_channel != "#все" else "#разработка")
+            )
+            if handled:
+                async with get_db() as db:
+                    user_msg_id = await self._post_message(
+                        db, clean_channel, trimmed, None, "Вы", "Руководитель", origin="city"
+                    )
+                    await db.commit()
+                return {"user_message_id": user_msg_id, "bridge": True}
 
         if clean_channel == "#все" and not is_rule:
             fix_match = re.match(r"^/fix(?:@\w+)?\s+(.+)$", trimmed, re.I)
@@ -1215,6 +1306,12 @@ class AICityEngine:
             await append_mayor_dialog("user", trimmed, intent="rule")
             await append_mayor_dialog("mayor", reply_text, intent="rule")
             return reply_text
+
+        handled_bridge, bridge_reply = await self._try_naoki_bridge_command(trimmed, post_channel="#разработка")
+        if handled_bridge and bridge_reply is not None:
+            await append_mayor_dialog("user", trimmed, intent="bridge")
+            await append_mayor_dialog("mayor", bridge_reply, intent="bridge")
+            return bridge_reply
 
         async with get_db() as db:
             done = (await (await db.execute("SELECT COUNT(*) AS c FROM tasks WHERE status = 'done'")).fetchone())["c"]

@@ -863,6 +863,18 @@ class PipelineManager:
                         await self.engine.award_agent_xp(db, aid, 5)
 
                         final_result = f"{result_text}\n[Вердикт {'OK' if verdict_ok else 'FAIL'}]: {verdict_reason}".strip()
+                        if re.search(
+                            r"сохрани\s+(?:в\s+файл|отч[её]т)|на\s+рабочий\s+стол|в\s+папку",
+                            title,
+                            re.I,
+                        ):
+                            saved = await self.engine.naoki_bridge.save_report(
+                                f"report_{task_id}.md",
+                                f"# {title}\n\n{final_result}\n",
+                            )
+                            if saved.get("ok"):
+                                final_result += f"\n📁 Сохранено в Наоки-папку: {saved['path']}"
+
                         step["status"] = "done"
                         await db.execute(
                             """
