@@ -1,4 +1,4 @@
-"""Multi-agent relay pipeline manager for AI City Paris."""
+"""Multi-agent relay pipeline manager for AI City Paris with Athena-01 auto-retry."""
 
 from __future__ import annotations
 
@@ -29,8 +29,24 @@ _MARKET_RE = re.compile(r"рынк|тренд|конкурент", re.IGNORECASE
 _PLAN_CACHE_TTL_S = 12 * 3600
 
 
+def _refine_search_query(title: str, prev_query: str, reason: str) -> tuple[str, int]:
+    """Refine search keywords and freshness window when Athena-01 rejects a news selection."""
+    low = (reason or "").lower()
+    crisp = _extract_search_query(title)
+    if re.search(r"устарев|стар|дат|свеж", low):
+        return crisp, 24
+    if re.search(r"мало|не найд|нет источн|недостаточ|пуст", low):
+        tokens = [t for t in crisp.split() if t]
+        if len(tokens) > 2:
+            return " ".join(tokens[:2]), 72
+        if crisp.lower() == (prev_query or "").strip().lower():
+            return "искусственный интеллект технологии", 72
+        return crisp, 72
+    return crisp, 48
+
+
 class PipelineManager:
-    """Orchestrates Plan -> Research/Audit -> Execute -> Review -> Record multi-agent relays."""
+    """Orchestrates Plan -> Research/Audit -> Execute -> Review (+1x retry) -> Record relays."""
 
     def __init__(self, engine: AICityEngine) -> None:
         self.engine = engine
@@ -129,7 +145,6 @@ class PipelineManager:
 
         steps: list[dict[str, Any]] = [_step("plan", "План Мэра", None)]
 
-        # Step 2: Audit (if code audit) or Research
         is_audit = self.engine._is_code_audit_task(title, department)
         if is_audit:
             auditor = (
@@ -152,7 +167,6 @@ class PipelineManager:
             )
             steps.append(_step("research", "Поиск фактов", researcher))
 
-        # Step 3: Execute
         executor = assigned_agent
         if executor is None:
             dept_idle_exec = [
@@ -165,7 +179,6 @@ class PipelineManager:
             executor = (dept_idle_exec or dept_idle_any or any_idle_exec or dept_any or all_agents)[0]
         steps.append(_step("execute", "Исполнение", executor))
 
-        # Step 4: Review (avoid self-review when an Academy reviewer was directly assigned the task)
         if department == "Разработка":
             rev_order = ("Страж-06", "Афина-01", "Вектор-03")
         else:
@@ -181,7 +194,6 @@ class PipelineManager:
             )
         steps.append(_step("review", "Проверка", reviewer))
 
-        # Step 5: Record
         recorder = (
             by_name.get("Архив-22")
             or by_name.get("Сократ-02")
@@ -215,6 +227,258 @@ class PipelineManager:
                 assigned = dict(row)
         chain = await self.build_chain(db, title, department, assigned)
         return ["Мэр" if s["agent_id"] is None else s["agent_name"] for s in chain]
+
+    async def _step_research(
+        self,
+        task_id: int,
+        aid: int | None,
+        ag: dict[str, Any],
+        step_name: str,
+        query: str,
+        fresh_hours: int,
+        max_sources: int,
+        prog: float,
+    ) -> tuple[dict[str, Any], list[dict[str, str]], str]:
+        """Run live web search, unwrap URLs, save sources, and post summary to #аналитика."""
+        self.engine.set_activity(aid, "web", "🌐 В сети…", prog, task_id)
+        research_data = await research_topic(query, max_sources=max_sources, fresh_hours=fresh_hours)
+        sources = [
+            {"title": s["title"], "url": s["url"]}
+            for s in research_data.get("sources", [])
+            if s.get("url")
+        ]
+        context_text = research_data.get("context_text", "") or ""
+        async with get_db() as db:
+            await db.execute(
+                "UPDATE tasks SET sources_json = ? WHERE id = ?",
+                (json.dumps(sources, ensure_ascii=False), task_id),
+            )
+            if sources:
+                titles_line = "; ".join(s["title"] for s in sources[:3])
+                msg = f"Нашёл {len(sources)} источников по «{research_data.get('query', query)}»: {titles_line}"
+            else:
+                msg = f"Поиск по «{research_data.get('query', query)}» ничего не дал — передаю без внешних фактов"
+            await self.engine._post_message(
+                db,
+                "#аналитика",
+                msg,
+                agent_id=aid,
+                sender_name=ag.get("name", step_name),
+                sender_role=ag.get("role", ""),
+                sources=sources,
+            )
+            if aid is not None:
+                await self.engine.award_agent_xp(db, aid, 10)
+            await db.commit()
+        return research_data, sources, context_text
+
+    async def _step_execute(
+        self,
+        task_id: int,
+        aid: int | None,
+        ag: dict[str, Any],
+        step_name: str,
+        title: str,
+        department: str,
+        dept_channel: str,
+        plan: dict[str, Any],
+        is_code_audit: bool,
+        research_data: dict[str, Any],
+        audit_data: dict[str, Any],
+        context_text: str,
+        sources: list[dict[str, str]],
+        prog: float,
+        retry_feedback: str = "",
+    ) -> str:
+        """Draft report via WORKER_MODEL using gathered sources, rules, and optional critic feedback."""
+        async with get_db() as db:
+            lessons = await self.engine._load_relevant_lessons(db, title, department, limit=5)
+        full_sys = self.engine._build_executor_prompt(ag, lessons)
+        act_kind = "coding" if department == "Разработка" else "thinking"
+        act_label = "⚡ Кодит…" if act_kind == "coding" else "🧠 Думает…"
+        self.engine.set_activity(aid, "queue", "⏳ Очередь LLM…", max(0.0, prog - 0.1), task_id)
+
+        feedback_block = (
+            f"\n\nЗамечание проверяющего с прошлой попытки (исправь обязательно): {retry_feedback}"
+            if retry_feedback
+            else ""
+        )
+        if is_code_audit:
+            user_p = (
+                f"Задача: {title}\n"
+                f"План Мэра: {json.dumps(plan, ensure_ascii=False)}\n"
+                f"Результаты статического анализа кода:\n{context_text[:1800]}\n\n"
+                "Используй только факты и номера строк из анализа, не выдумывай цифры. 3–6 предложений по-русски."
+            )
+        else:
+            user_p = (
+                f"Задача: «{title}».\n"
+                f"План Мэра: {json.dumps(plan, ensure_ascii=False)}\n"
+                f"Реальные найденные материалы из сети:\n{context_text[:2800]}\n\n"
+                "Используй только факты, даты и ссылки из материалов, не выдумывай цифры. 3–6 предложений по-русски."
+                f"{feedback_block}"
+            )
+
+        llm_res = await self.engine.llm.complete(
+            "worker",
+            full_sys,
+            user_p,
+            max_tokens=480,
+            temperature=0.35,
+            on_start=lambda a=aid, k=act_kind, lbl=act_label, p=prog: self.engine.set_activity(
+                a, k, lbl, p, task_id
+            ),
+        )
+        if llm_res:
+            result_text = llm_res
+        elif is_code_audit:
+            result_text = self.engine._synthesize_code_report(audit_data, title)
+        else:
+            result_text = self.engine._synthesize_web_report(
+                ag, department, title, research_data, lessons
+            )
+
+        async with get_db() as db:
+            await db.execute("UPDATE tasks SET result = ? WHERE id = ?", (result_text, task_id))
+            await self.engine._post_message(
+                db,
+                dept_channel,
+                result_text,
+                agent_id=aid,
+                sender_name=ag.get("name", step_name),
+                sender_role=ag.get("role", ""),
+                sources=sources,
+            )
+            await db.commit()
+        return result_text
+
+    async def _step_review(
+        self,
+        task_id: int,
+        aid: int | None,
+        rev_ag: dict[str, Any],
+        step_name: str,
+        title: str,
+        department: str,
+        dept_channel: str,
+        plan: dict[str, Any],
+        result_text: str,
+        context_text: str,
+        sources: list[dict[str, str]],
+        prog: float,
+    ) -> tuple[list[dict[str, Any]], bool, str, str]:
+        """Run deterministic quality checklist + Mayor verification and post verdicts."""
+        self.engine.set_activity(aid, "review", "🔎 Проверяет…", max(0.0, prog - 0.1), task_id)
+        async with get_db() as db:
+            r_rows = await (
+                await db.execute(
+                    """
+                    SELECT insight FROM lessons
+                    WHERE category = ? OR source = 'user_correction'
+                    ORDER BY id DESC LIMIT 20
+                    """,
+                    (department,),
+                )
+            ).fetchall()
+            dept_rules = [r["insight"] for r in r_rows]
+            rec_rows = await (await db.execute("SELECT insight FROM lessons ORDER BY id DESC LIMIT 10")).fetchall()
+            recent_insights = {r["insight"] for r in rec_rows}
+
+        allowed_urls = {s["url"] for s in sources if s.get("url")}
+        allowed_urls.update(re.findall(r"https?://\S+", context_text))
+        today_ctx = datetime.now().strftime("%d.%m.%Y %Y-%m-%d")
+        full_ctx = "\n".join(
+            [context_text, title, today_ctx, json.dumps(plan, ensure_ascii=False), "\n".join(dept_rules)]
+        )
+        checklist = run_checklist(result_text, full_ctx, allowed_urls, dept_rules)
+        checklist_lines = "\n".join(
+            f"{'✓' if c['ok'] else '✕'} {c['label']}: {c['detail']}" for c in checklist
+        )
+
+        self.engine.set_activity(aid, "queue", "⏳ Очередь проверки…", max(0.0, prog - 0.05), task_id)
+        verify_sys = (
+            "Ты Главный ИИ-Мэр AI City. Проверь отчёт исполнителя по критериям и детерминированному чек-листу.\n"
+            "Ответь строго в 2 строки:\n"
+            "ВЕРДИКТ: OK|FAIL — краткая причина\n"
+            "УРОК: одно проверяемое правило не длиннее 200 символов"
+        )
+        verify_user = (
+            f"Задача: {title}\n"
+            f"Критерии: {'; '.join(plan.get('criteria', []))}\n"
+            f"Отчёт:\n{result_text[:3200]}\n\n"
+            f"Чек-лист:\n{checklist_lines}\n"
+            f"Источники: {', '.join(s['title'] for s in sources) or 'анализ кода'}"
+        )
+        llm_verdict = await self.engine.llm.complete(
+            "mayor",
+            verify_sys,
+            verify_user,
+            max_tokens=260,
+            temperature=0.1,
+            on_start=lambda a=aid, p=prog: self.engine.set_activity(a, "review", "🔎 Проверяет…", p, task_id),
+        )
+
+        parsed_ok: bool | None = None
+        verdict_reason = ""
+        lesson_insight = ""
+        if llm_verdict:
+            vm = re.search(
+                r"ВЕРДИКТ:\s*(OK|FAIL)\s*(?:[—\-:]\s*)?([^\n]*)",
+                llm_verdict,
+                flags=re.IGNORECASE,
+            )
+            lm = re.search(r"УРОК:\s*([^\n]+)", llm_verdict, flags=re.IGNORECASE)
+            if vm:
+                parsed_ok = vm.group(1).strip().upper() == "OK"
+                verdict_reason = (vm.group(2) or "").strip()[:240]
+            if lm:
+                lesson_insight = lm.group(1).strip()[:200]
+
+        if parsed_ok is None:
+            verdict_ok = checklist_passed(checklist)
+            if not verdict_reason:
+                failed_items = [c["label"] for c in checklist if not c["ok"]]
+                verdict_reason = (
+                    "Все проверки чек-листа пройдены."
+                    if verdict_ok
+                    else f"Нарушен чек-лист: {', '.join(failed_items)}"
+                )
+        else:
+            verdict_ok = parsed_ok
+            if not verdict_reason:
+                verdict_reason = "Одобрено Главным ИИ-Мэром." if verdict_ok else "Отклонено на проверке."
+
+        if not lesson_insight:
+            _fb_v, lesson_insight = self.engine._fallback_lesson(
+                department, task_id, recent_insights
+            )
+
+        rev_channel = "#разработка" if rev_ag.get("name") == "Страж-06" else "#академия"
+        summary_marks = " · ".join(f"{'✓' if c['ok'] else '✕'} {c['label']}" for c in checklist)
+
+        async with get_db() as db:
+            await self.engine._post_message(
+                db,
+                rev_channel,
+                f"Чек-лист ({title[:45]}): {summary_marks}",
+                agent_id=aid,
+                sender_name=rev_ag.get("name", step_name),
+                sender_role=rev_ag.get("role", ""),
+            )
+            await self.engine._post_message(
+                db,
+                dept_channel,
+                f"Вердикт: {'OK' if verdict_ok else 'FAIL'} — {verdict_reason}",
+                agent_id=None,
+                sender_name="Главный ИИ-Мэр",
+                sender_role="Supervisor",
+                origin="mayor",
+            )
+            if aid is not None:
+                await self.engine.award_agent_xp(db, aid, 15)
+            await db.commit()
+
+        return checklist, verdict_ok, verdict_reason, lesson_insight
 
     async def run(self, task_id: int) -> None:
         """Execute a full 5-step relay pipeline in background with short DB transactions."""
@@ -266,7 +530,6 @@ class PipelineManager:
                     (json.dumps(chain, ensure_ascii=False), task_id),
                 )
 
-                # Load full profiles for agents in the chain
                 chain_agent_ids = [s["agent_id"] for s in chain if s["agent_id"] is not None]
                 agents_by_id: dict[int, dict[str, Any]] = {}
                 if chain_agent_ids:
@@ -296,11 +559,15 @@ class PipelineManager:
             sources: list[dict[str, str]] = []
             context_text = ""
             result_text = ""
-            checklist: list[dict[str, Any]] = []
             verdict_ok = True
             verdict_reason = ""
             lesson_insight = ""
-            exec_info = agents_by_id.get(int(exec_step["agent_id"])) if exec_step and exec_step["agent_id"] else {}
+            current_query = _extract_search_query(title)
+            exec_info = (
+                agents_by_id.get(int(exec_step["agent_id"]))
+                if exec_step and exec_step["agent_id"]
+                else {}
+            )
 
             for idx, step in enumerate(chain):
                 await self.engine.wait_unpaused()
@@ -319,9 +586,9 @@ class PipelineManager:
                         acquired.add(aid)
                     await db.commit()
 
-                # --- STEP 1: PLAN (Mayor / MAYOR_MODEL) ---
                 if step["key"] == "plan":
                     plan = await self._step_plan(title, department, chain, is_code_audit)
+                    current_query = (plan.get("search_query") or "").strip() or _extract_search_query(title)
                     async with get_db() as db:
                         plan_steps_txt = " ".join(
                             f"{i + 1}) {st}" for i, st in enumerate(plan.get("steps", [])[:4])
@@ -338,43 +605,19 @@ class PipelineManager:
                         )
                         await db.commit()
 
-                # --- STEP 2A: RESEARCH (Analytics) ---
                 elif step["key"] == "research":
-                    query = (plan.get("search_query") or "").strip() or title
-                    self.engine.set_activity(
-                        aid, "web", "🌐 В сети…", round((idx + 0.5) / len(chain), 2), task_id
-                    )
-                    research_data = await research_topic(query, max_sources=3)
-                    sources = [
-                        {"title": s["title"], "url": s["url"]}
-                        for s in research_data.get("sources", [])
-                        if s.get("url")
-                    ]
-                    context_text = research_data.get("context_text", "") or ""
                     ag = agents_by_id.get(aid, {})
-                    async with get_db() as db:
-                        await db.execute(
-                            "UPDATE tasks SET sources_json = ? WHERE id = ?",
-                            (json.dumps(sources, ensure_ascii=False), task_id),
-                        )
-                        if sources:
-                            titles_line = "; ".join(s["title"] for s in sources[:3])
-                            msg = f"Нашёл {len(sources)} источников по «{query}»: {titles_line}"
-                        else:
-                            msg = f"Поиск по «{query}» ничего не дал — передаю без внешних фактов"
-                        await self.engine._post_message(
-                            db,
-                            "#аналитика",
-                            msg,
-                            agent_id=aid,
-                            sender_name=ag.get("name", step["agent_name"]),
-                            sender_role=ag.get("role", ""),
-                            sources=sources,
-                        )
-                        await self.engine.award_agent_xp(db, aid, 10)
-                        await db.commit()
+                    research_data, sources, context_text = await self._step_research(
+                        task_id,
+                        aid,
+                        ag,
+                        step["agent_name"],
+                        current_query,
+                        fresh_hours=48,
+                        max_sources=3,
+                        prog=round((idx + 0.5) / len(chain), 2),
+                    )
 
-                # --- STEP 2B: CODE AUDIT (Dev QA) ---
                 elif step["key"] == "audit":
                     self.engine.set_activity(
                         aid, "coding", "⚡ Кодит…", round((idx + 0.5) / len(chain), 2), task_id
@@ -394,179 +637,176 @@ class PipelineManager:
                         await self.engine.award_agent_xp(db, aid, 10)
                         await db.commit()
 
-                # --- STEP 3: EXECUTE (Worker / WORKER_MODEL) ---
                 elif step["key"] == "execute":
                     ag = agents_by_id.get(aid, exec_info)
-                    async with get_db() as db:
-                        lessons = await self.engine._load_relevant_lessons(db, title, department, limit=5)
-                    full_sys = self.engine._build_executor_prompt(ag, lessons)
-                    act_kind = "coding" if department == "Разработка" else "thinking"
-                    act_label = "⚡ Кодит…" if act_kind == "coding" else "🧠 Думает…"
-                    self.engine.set_activity(
-                        aid, "queue", "⏳ Очередь LLM…", round((idx + 0.25) / len(chain), 2), task_id
+                    result_text = await self._step_execute(
+                        task_id,
+                        aid,
+                        ag,
+                        step["agent_name"],
+                        title,
+                        department,
+                        dept_channel,
+                        plan,
+                        is_code_audit,
+                        research_data,
+                        audit_data,
+                        context_text,
+                        sources,
+                        prog=round((idx + 0.65) / len(chain), 2),
                     )
 
-                    if is_code_audit:
-                        user_p = (
-                            f"Задача: {title}\n"
-                            f"План Мэра: {json.dumps(plan, ensure_ascii=False)}\n"
-                            f"Результаты статического анализа кода:\n{context_text[:1800]}\n\n"
-                            "Используй только факты и номера строк из анализа, не выдумывай цифры. 3–6 предложений по-русски."
-                        )
-                    else:
-                        user_p = (
-                            f"Задача: «{title}».\n"
-                            f"План Мэра: {json.dumps(plan, ensure_ascii=False)}\n"
-                            f"Реальные найденные материалы из сети:\n{context_text[:2600]}\n\n"
-                            "Используй только факты и ссылки из материалов, не выдумывай цифры. 3–6 предложений по-русски."
-                        )
-
-                    llm_res = await self.engine.llm.complete(
-                        "worker",
-                        full_sys,
-                        user_p,
-                        max_tokens=450,
-                        temperature=0.35,
-                        on_start=lambda a=aid, k=act_kind, lbl=act_label, p=round((idx + 0.65) / len(chain), 2): self.engine.set_activity(a, k, lbl, p, task_id),
-                    )
-                    if llm_res:
-                        result_text = llm_res
-                    elif is_code_audit:
-                        result_text = self.engine._synthesize_code_report(audit_data, title)
-                    else:
-                        result_text = self.engine._synthesize_web_report(
-                            ag, department, title, research_data, lessons
-                        )
-
-                    async with get_db() as db:
-                        await db.execute("UPDATE tasks SET result = ? WHERE id = ?", (result_text, task_id))
-                        await self.engine._post_message(
-                            db,
-                            dept_channel,
-                            result_text,
-                            agent_id=aid,
-                            sender_name=ag.get("name", step["agent_name"]),
-                            sender_role=ag.get("role", ""),
-                            sources=sources,
-                        )
-                        await db.commit()
-
-                # --- STEP 4: REVIEW (Deterministic Checklist + Mayor Verify) ---
                 elif step["key"] == "review":
                     rev_ag = agents_by_id.get(aid, {})
-                    self.engine.set_activity(
-                        aid, "review", "🔎 Проверяет…", round((idx + 0.3) / len(chain), 2), task_id
+                    _cl, verdict_ok, verdict_reason, lesson_insight = await self._step_review(
+                        task_id,
+                        aid,
+                        rev_ag,
+                        step["agent_name"],
+                        title,
+                        department,
+                        dept_channel,
+                        plan,
+                        result_text,
+                        context_text,
+                        sources,
+                        prog=round((idx + 0.75) / len(chain), 2),
                     )
-                    async with get_db() as db:
-                        r_rows = await (
-                            await db.execute(
-                                """
-                                SELECT insight FROM lessons
-                                WHERE category = ? OR source = 'user_correction'
-                                ORDER BY id DESC LIMIT 20
-                                """,
-                                (department,),
-                            )
-                        ).fetchall()
-                        dept_rules = [r["insight"] for r in r_rows]
-                        rec_rows = await (await db.execute("SELECT insight FROM lessons ORDER BY id DESC LIMIT 10")).fetchall()
-                        recent_insights = {r["insight"] for r in rec_rows}
-
-                    allowed_urls = {s["url"] for s in sources if s.get("url")}
-                    allowed_urls.update(re.findall(r"https?://\S+", context_text))
-                    today_ctx = datetime.now().strftime("%d.%m.%Y %Y-%m-%d")
-                    full_ctx = "\n".join(
-                        [context_text, title, today_ctx, json.dumps(plan, ensure_ascii=False), "\n".join(dept_rules)]
-                    )
-                    checklist = run_checklist(result_text, full_ctx, allowed_urls, dept_rules)
-                    checklist_lines = "\n".join(
-                        f"{'✓' if c['ok'] else '✕'} {c['label']}: {c['detail']}" for c in checklist
-                    )
-
-                    self.engine.set_activity(
-                        aid, "queue", "⏳ Очередь проверки…", round((idx + 0.5) / len(chain), 2), task_id
-                    )
-                    verify_sys = (
-                        "Ты Главный ИИ-Мэр AI City. Проверь отчёт исполнителя по критериям и детерминированному чек-листу.\n"
-                        "Ответь строго в 2 строки:\n"
-                        "ВЕРДИКТ: OK|FAIL — краткая причина\n"
-                        "УРОК: одно проверяемое правило не длиннее 200 символов"
-                    )
-                    verify_user = (
-                        f"Задача: {title}\n"
-                        f"Критерии: {'; '.join(plan.get('criteria', []))}\n"
-                        f"Отчёт:\n{result_text[:3200]}\n\n"
-                        f"Чек-лист:\n{checklist_lines}\n"
-                        f"Источники: {', '.join(s['title'] for s in sources) or 'анализ кода'}"
-                    )
-                    llm_verdict = await self.engine.llm.complete(
-                        "mayor",
-                        verify_sys,
-                        verify_user,
-                        max_tokens=260,
-                        temperature=0.1,
-                        on_start=lambda a=aid, p=round((idx + 0.75) / len(chain), 2): self.engine.set_activity(a, "review", "🔎 Проверяет…", p, task_id),
-                    )
-
-                    parsed_ok: bool | None = None
-                    if llm_verdict:
-                        vm = re.search(
-                            r"ВЕРДИКТ:\s*(OK|FAIL)\s*(?:[—\-:]\s*)?([^\n]*)",
-                            llm_verdict,
-                            flags=re.IGNORECASE,
-                        )
-                        lm = re.search(r"УРОК:\s*([^\n]+)", llm_verdict, flags=re.IGNORECASE)
-                        if vm:
-                            parsed_ok = vm.group(1).strip().upper() == "OK"
-                            verdict_reason = (vm.group(2) or "").strip()[:240]
-                        if lm:
-                            lesson_insight = lm.group(1).strip()[:200]
-
-                    if parsed_ok is None:
-                        verdict_ok = checklist_passed(checklist)
-                        if not verdict_reason:
-                            failed_items = [c["label"] for c in checklist if not c["ok"]]
-                            verdict_reason = (
-                                "Все проверки чек-листа пройдены."
-                                if verdict_ok
-                                else f"Нарушен чек-лист: {', '.join(failed_items)}"
-                            )
-                    else:
-                        verdict_ok = parsed_ok
-                        if not verdict_reason:
-                            verdict_reason = "Одобрено Главным ИИ-Мэром." if verdict_ok else "Отклонено на проверке."
-
-                    if not lesson_insight:
-                        _fb_v, lesson_insight = self.engine._fallback_lesson(
-                            department, task_id, recent_insights
-                        )
-
                     step["note"] = "OK" if verdict_ok else "FAIL"
-                    rev_channel = "#разработка" if rev_ag.get("name") == "Страж-06" else "#академия"
-                    summary_marks = " · ".join(f"{'✓' if c['ok'] else '✕'} {c['label']}" for c in checklist)
 
-                    async with get_db() as db:
-                        await self.engine._post_message(
-                            db,
-                            rev_channel,
-                            f"Чек-лист ({title[:45]}): {summary_marks}",
-                            agent_id=aid,
-                            sender_name=rev_ag.get("name", step["agent_name"]),
-                            sender_role=rev_ag.get("role", ""),
-                        )
-                        await self.engine._post_message(
-                            db,
-                            dept_channel,
-                            f"Вердикт: {'OK' if verdict_ok else 'FAIL'} — {verdict_reason}",
-                            agent_id=None,
-                            sender_name="Главный ИИ-Мэр",
-                            sender_role="Supervisor",
-                            origin="mayor",
-                        )
-                        await self.engine.award_agent_xp(db, aid, 15)
-                        await db.commit()
+                    # 1x automatic re-search + rewrite + re-review when Athena-01/review rejects a news selection
+                    if not is_code_audit and not verdict_ok:
+                        res_step = next((s for s in chain if s["key"] == "research"), None)
+                        exec_s = next((s for s in chain if s["key"] == "execute"), None)
+                        if res_step and exec_s:
+                            refined_query, refined_hours = _refine_search_query(
+                                title, current_query, verdict_reason
+                            )
+                            async with get_db() as db:
+                                await self.engine._post_message(
+                                    db,
+                                    "#академия",
+                                    f"Забраковала подборку («{verdict_reason}») — запускаю авто-перепоиск (1/1) с запросом «{refined_query}».",
+                                    agent_id=aid,
+                                    sender_name=rev_ag.get("name", step["agent_name"]),
+                                    sender_role=rev_ag.get("role", ""),
+                                )
+                                if aid is not None and aid in acquired:
+                                    await self.engine.release_agent(db, aid)
+                                    acquired.discard(aid)
+                                await db.commit()
 
-                # --- STEP 5: RECORD IN ACADEMY & FINALIZE ---
+                            self.engine.emit_handoff(
+                                task_id=task_id,
+                                from_agent_id=aid,
+                                to_agent_id=res_step["agent_id"],
+                                from_building=step["building"],
+                                to_building=res_step["building"],
+                                label=f"Перепоиск ({refined_query[:22]})",
+                                color=step.get("color") or "#2563eb",
+                            )
+
+                            # Retry 1: Research with refined keywords & freshness window
+                            await self.engine.wait_unpaused()
+                            r_aid = res_step["agent_id"]
+                            r_ag = agents_by_id.get(r_aid, {})
+                            if r_aid is not None:
+                                async with get_db() as db:
+                                    await self.engine.acquire_agent(db, r_aid, "working")
+                                    acquired.add(r_aid)
+                                    await db.commit()
+                            research_data, sources, context_text = await self._step_research(
+                                task_id,
+                                r_aid,
+                                r_ag,
+                                res_step["agent_name"],
+                                refined_query,
+                                fresh_hours=refined_hours,
+                                max_sources=4,
+                                prog=0.48,
+                            )
+                            current_query = refined_query
+                            if r_aid is not None and r_aid in acquired:
+                                async with get_db() as db:
+                                    await self.engine.release_agent(db, r_aid)
+                                    acquired.discard(r_aid)
+                                    await db.commit()
+                            self.engine.finish_activity(r_aid, "✅ Готово")
+                            self.engine.emit_handoff(
+                                task_id=task_id,
+                                from_agent_id=r_aid,
+                                to_agent_id=exec_s["agent_id"],
+                                from_building=res_step["building"],
+                                to_building=exec_s["building"],
+                                label="Новые факты → Исполнение",
+                                color=res_step.get("color") or "#7c3aed",
+                            )
+
+                            # Retry 2: Execute with new facts + critic feedback
+                            await self.engine.wait_unpaused()
+                            e_aid = exec_s["agent_id"]
+                            e_ag = agents_by_id.get(e_aid, exec_info)
+                            if e_aid is not None:
+                                async with get_db() as db:
+                                    await self.engine.acquire_agent(db, e_aid, "working")
+                                    acquired.add(e_aid)
+                                    await db.commit()
+                            result_text = await self._step_execute(
+                                task_id,
+                                e_aid,
+                                e_ag,
+                                exec_s["agent_name"],
+                                title,
+                                department,
+                                dept_channel,
+                                plan,
+                                False,
+                                research_data,
+                                audit_data,
+                                context_text,
+                                sources,
+                                prog=0.66,
+                                retry_feedback=verdict_reason,
+                            )
+                            if e_aid is not None and e_aid in acquired:
+                                async with get_db() as db:
+                                    await self.engine.release_agent(db, e_aid)
+                                    acquired.discard(e_aid)
+                                    await db.commit()
+                            self.engine.finish_activity(e_aid, "✅ Готово")
+                            self.engine.emit_handoff(
+                                task_id=task_id,
+                                from_agent_id=e_aid,
+                                to_agent_id=aid,
+                                from_building=exec_s["building"],
+                                to_building=step["building"],
+                                label="Повторная проверка",
+                                color=exec_s.get("color") or "#e11d48",
+                            )
+
+                            # Retry 3: Re-Review before recording & sending Telegram
+                            await self.engine.wait_unpaused()
+                            if aid is not None:
+                                async with get_db() as db:
+                                    await self.engine.acquire_agent(db, aid, "working")
+                                    acquired.add(aid)
+                                    await db.commit()
+                            _cl, verdict_ok, verdict_reason, lesson_insight = await self._step_review(
+                                task_id,
+                                aid,
+                                rev_ag,
+                                step["agent_name"],
+                                title,
+                                department,
+                                dept_channel,
+                                plan,
+                                result_text,
+                                context_text,
+                                sources,
+                                prog=0.82,
+                            )
+                            step["note"] = "OK" if verdict_ok else "FAIL"
+
                 elif step["key"] == "record":
                     rec_ag = agents_by_id.get(aid, {})
                     self.engine.set_activity(
@@ -684,7 +924,6 @@ class PipelineManager:
                             )
                         )
 
-                # Mark step done, release agent, emit 3D handoff pulse, dwell
                 step["status"] = "done"
                 done_prog = round((idx + 1) / len(chain), 2)
                 async with get_db() as db:
@@ -770,7 +1009,7 @@ class PipelineManager:
         sys_p = (
             "Ты Главный ИИ-Мэр AI City Paris. Составь короткий план эстафеты для команды.\n"
             "Ответь строго JSON без markdown:\n"
-            '{"goal": "суть задачи", "search_query": "поисковый запрос <=8 слов или пустая строка", '
+            '{"goal": "суть задачи", "search_query": "2-5 ключевых слов темы без командных глаголов или пустая строка", '
             '"steps": ["шаг 1", "шаг 2", "шаг 3"], "criteria": ["критерий 1", "критерий 2"]}'
         )
         usr_p = (
@@ -783,13 +1022,10 @@ class PipelineManager:
         raw = await self.engine.llm.complete("mayor", sys_p, usr_p, max_tokens=300, temperature=0.2)
         parsed = extract_json_object(raw)
 
+        raw_q = str((parsed or {}).get("search_query") or title)
         plan = {
             "goal": str((parsed or {}).get("goal") or title)[:200],
-            "search_query": (
-                ""
-                if is_code_audit
-                else str((parsed or {}).get("search_query") or _extract_search_query(title))[:120]
-            ),
+            "search_query": "" if is_code_audit else _extract_search_query(raw_q)[:120],
             "steps": (
                 [str(s)[:120] for s in parsed["steps"][:4]]
                 if parsed and isinstance(parsed.get("steps"), list) and parsed["steps"]

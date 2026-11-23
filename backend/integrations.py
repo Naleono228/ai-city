@@ -10,8 +10,10 @@ import ipaddress
 import logging
 import os
 from pathlib import Path
+import re
 import socket
 from typing import Any, Awaitable, Callable
+from urllib.parse import urlparse
 
 import httpx
 
@@ -23,6 +25,150 @@ ENV_PATH = Path(__file__).resolve().parent / ".env"
 
 _TAILSCALE_NET = ipaddress.ip_network("100.64.0.0/10")
 _RADMIN_NET = ipaddress.ip_network("26.0.0.0/8")
+
+_MD_TOKEN_RE = re.compile(
+    r"\[([^\]]+)\]\((https?://[^\s)]+)\)"
+    r"|(https?://[^\s<>()]+)"
+    r"|\*\*([^*\n]+)\*\*"
+)
+
+
+def _trim_at_boundary(text: str, max_len: int) -> str:
+    """Trim text cleanly at sentence or word boundary without cutting mid-word."""
+    clean = (text or "").strip()
+    if len(clean) <= max_len:
+        return clean
+    if max_len <= 1:
+        return clean[:max_len]
+
+    head = clean[: max_len - 1]
+    min_sent = int(max_len * 0.45)
+    best_sent = -1
+    for sep in (". ", "! ", "? ", "\n"):
+        pos = head.rfind(sep)
+        if pos >= min_sent:
+            end_pos = pos if sep == "\n" else pos + 1
+            if end_pos > best_sent:
+                best_sent = end_pos
+    if best_sent > 0:
+        sent_part = head[:best_sent].rstrip()
+        return sent_part if sent_part.endswith((".", "!", "?")) else sent_part + "…"
+
+    last_space = head.rfind(" ")
+    if last_space >= int(max_len * 0.35):
+        return head[:last_space].rstrip(" ,;:-") + "…"
+    return head.rstrip(" ,;:-") + "…"
+
+
+def _markdown_links_to_html(text: str) -> str:
+    """Convert Markdown links, bare URLs, and **bold** spans into safe Telegram HTML."""
+    raw = text or ""
+    parts: list[str] = []
+    cursor = 0
+
+    for m in _MD_TOKEN_RE.finditer(raw):
+        if m.start() > cursor:
+            parts.append(html.escape(raw[cursor : m.start()]))
+
+        if m.group(1) is not None and m.group(2) is not None:
+            label = html.escape(m.group(1).strip())
+            url = html.escape(m.group(2).strip(), quote=True)
+            parts.append(f'<a href="{url}">{label}</a>')
+        elif m.group(3) is not None:
+            raw_url = m.group(3)
+            clean_url = raw_url.rstrip(".,;:!?)]}>\"'")
+            trail = raw_url[len(clean_url) :]
+            short_host = (urlparse(clean_url).hostname or clean_url).removeprefix("www.")
+            parts.append(
+                f'<a href="{html.escape(clean_url, quote=True)}">{html.escape(short_host)}</a>'
+                f"{html.escape(trail)}"
+            )
+        elif m.group(4) is not None:
+            parts.append(f"<b>{html.escape(m.group(4))}</b>")
+
+        cursor = m.end()
+
+    if cursor < len(raw):
+        parts.append(html.escape(raw[cursor:]))
+    return "".join(parts)
+
+
+def _find_safe_split(text: str, max_len: int) -> int:
+    """Find a split index <= max_len that never breaks inside an HTML tag or open element."""
+    limit = min(len(text), max_len)
+    tag_stack: list[str] = []
+    best_para = 0
+    best_nl = 0
+    best_sent = 0
+    best_space = 0
+    last_safe = 0
+
+    i = 0
+    while i < limit:
+        ch = text[i]
+        if ch == "<":
+            end_gt = text.find(">", i + 1)
+            if end_gt == -1 or end_gt >= limit:
+                break
+            tag_body = text[i + 1 : end_gt].strip()
+            if tag_body.startswith("/"):
+                tag_name = tag_body[1:].strip().lower()
+                if tag_stack and tag_stack[-1] == tag_name:
+                    tag_stack.pop()
+            elif not tag_body.endswith("/"):
+                tag_name = tag_body.split(None, 1)[0].lower()
+                if tag_name in ("a", "b", "i", "code", "strong", "em"):
+                    tag_stack.append(tag_name)
+            i = end_gt + 1
+            if not tag_stack:
+                last_safe = i
+            continue
+
+        if not tag_stack:
+            if ch == "\n":
+                if i + 1 < limit and text[i + 1] == "\n":
+                    best_para = i
+                best_nl = i
+            elif ch == " ":
+                best_space = i
+                if i > 0 and text[i - 1] in ".!?":
+                    best_sent = i
+            last_safe = i + 1
+        i += 1
+
+    if best_para >= int(max_len * 0.25):
+        return best_para
+    if best_nl >= int(max_len * 0.25):
+        return best_nl
+    if best_sent >= int(max_len * 0.25):
+        return best_sent
+    if best_space >= int(max_len * 0.2):
+        return best_space
+    if last_safe > 0:
+        return last_safe
+    return limit
+
+
+def _split_telegram_html(text_html: str, max_len: int = 3800) -> list[str]:
+    """Split a long Telegram HTML message into <= max_len chunks on safe boundaries."""
+    remaining = (text_html or "").strip()
+    if not remaining:
+        return []
+    if len(remaining) <= max_len:
+        return [remaining]
+
+    chunks: list[str] = []
+    while len(remaining) > max_len:
+        split_at = _find_safe_split(remaining, max_len)
+        if split_at <= 0:
+            split_at = max_len
+        chunk = remaining[:split_at].rstrip()
+        if chunk:
+            chunks.append(chunk)
+        remaining = remaining[split_at:].lstrip()
+    if remaining:
+        chunks.append(remaining)
+    return chunks
 
 
 def detect_network_urls(port: int = 5173) -> dict[str, Any]:
@@ -216,27 +362,46 @@ class IntegrationsManager:
         reply_markup: dict[str, Any] | None = None,
         chat_id: str | None = None,
     ) -> bool:
-        """Send an HTML message (with optional inline keyboard) via Telegram Bot API."""
+        """Send an HTML message (splitting cleanly if >3800 chars) via Telegram Bot API."""
         target_chat = str(chat_id or self.tg_chat_id or "").strip()
         if not self.tg_token or not target_chat:
             return False
 
-        payload: dict[str, Any] = {
-            "chat_id": target_chat,
-            "text": text_html[:4000],
-            "parse_mode": "HTML",
-            "disable_web_page_preview": True,
-        }
-        if reply_markup:
-            payload["reply_markup"] = reply_markup
+        chunks = _split_telegram_html(text_html, max_len=3800)
+        if not chunks:
+            return False
 
         try:
             async with httpx.AsyncClient(timeout=12.0) as client:
-                resp = await client.post(
-                    f"https://api.telegram.org/bot{self.tg_token}/sendMessage",
-                    json=payload,
-                )
-                resp.raise_for_status()
+                for idx, chunk in enumerate(chunks):
+                    is_last = idx == len(chunks) - 1
+                    payload: dict[str, Any] = {
+                        "chat_id": target_chat,
+                        "text": chunk,
+                        "parse_mode": "HTML",
+                        "disable_web_page_preview": True,
+                    }
+                    if reply_markup and is_last:
+                        payload["reply_markup"] = reply_markup
+
+                    resp = await client.post(
+                        f"https://api.telegram.org/bot{self.tg_token}/sendMessage",
+                        json=payload,
+                    )
+                    if resp.status_code == 400:
+                        plain_text = html.unescape(re.sub(r"<[^>]+>", "", chunk))
+                        fallback_payload: dict[str, Any] = {
+                            "chat_id": target_chat,
+                            "text": plain_text[:4000],
+                            "disable_web_page_preview": True,
+                        }
+                        if reply_markup and is_last:
+                            fallback_payload["reply_markup"] = reply_markup
+                        resp = await client.post(
+                            f"https://api.telegram.org/bot{self.tg_token}/sendMessage",
+                            json=fallback_payload,
+                        )
+                    resp.raise_for_status()
             return True
         except Exception as exc:
             logger.warning("Telegram send failed: %s", exc)
@@ -258,14 +423,17 @@ class IntegrationsManager:
             f"🏙 <b>AI City • {html.escape(building_name)}</b>",
             f"🤖 <b>{html.escape(agent_name)}</b> завершил(а): <i>{html.escape(title)}</i>",
             "",
-            html.escape(summary[:1400]),
+            _markdown_links_to_html(summary),
         ]
         if sources:
             lines.append("")
             lines.append("🔗 <b>Источники:</b>")
-            for src in sources[:3]:
-                stitle = html.escape(src.get("title", src.get("url", "Источник"))[:85])
-                surl = html.escape(src.get("url", ""))
+            for src in sources[:4]:
+                raw_url = (src.get("url") or "").strip()
+                if not raw_url:
+                    continue
+                stitle = html.escape(_trim_at_boundary(src.get("title") or raw_url, 95))
+                surl = html.escape(raw_url, quote=True)
                 lines.append(f'• <a href="{surl}">{stitle}</a>')
         await self.send_telegram("\n".join(lines))
 
@@ -292,11 +460,11 @@ class IntegrationsManager:
             f"📌 <b>{html.escape(title)}</b> (статус: <code>{html.escape(status)}</code>)",
         ]
         if summary:
-            lines.append(html.escape(summary[:500]))
+            lines.append(_markdown_links_to_html(_trim_at_boundary(summary, 500)))
         if changed_files:
             lines.append(f"📁 Файлы: <code>{html.escape(', '.join(changed_files[:4]))}</code>")
         if verdict:
-            lines.append(f"🏛 Вердикт Мэра: {html.escape(verdict[:900])}")
+            lines.append(f"🏛 Вердикт Мэра: {_markdown_links_to_html(_trim_at_boundary(verdict, 900))}")
 
         markup = (
             {

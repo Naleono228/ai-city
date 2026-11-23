@@ -1,15 +1,19 @@
-"""Real-time internet search and webpage reading tools for AI City agents."""
+"""Real-time internet search, fresh news filtering, direct URL unwrapping, and webpage reading tools."""
 
 from __future__ import annotations
 
 import asyncio
+from datetime import datetime, timedelta, timezone
+from email.utils import parsedate_to_datetime
 from html.parser import HTMLParser
 import ipaddress
+import json
 import logging
 import os
 import re
+import time
 from typing import Any
-from urllib.parse import urlparse
+from urllib.parse import parse_qsl, urlencode, urlparse, urlunparse
 import xml.etree.ElementTree as ET
 
 import httpx
@@ -23,6 +27,64 @@ DEFAULT_HEADERS = {
 WIKI_HEADERS = {
     "User-Agent": "AICityParisBot/2.0 (https://localhost; educational multi-agent project)",
 }
+
+_FILLER_WORDS = {
+    "собери",
+    "собрать",
+    "найди",
+    "найти",
+    "поищи",
+    "подготовь",
+    "подготовить",
+    "напиши",
+    "написать",
+    "составь",
+    "составить",
+    "сделай",
+    "сделать",
+    "проанализируй",
+    "изучи",
+    "проверь",
+    "свежие",
+    "свежих",
+    "актуальные",
+    "утренний",
+    "краткую",
+    "краткий",
+    "аналитический",
+    "дайджест",
+    "сводку",
+    "сводка",
+    "главных",
+    "главные",
+    "черновик",
+    "поста",
+    "пост",
+    "статью",
+    "обзор",
+    "новости",
+    "новостей",
+    "сети",
+    "интернете",
+    "интернета",
+    "теме",
+    "последние",
+    "сегодня",
+    "вчера",
+    "в",
+    "из",
+    "на",
+    "о",
+    "об",
+    "про",
+    "по",
+    "для",
+    "за",
+    "и",
+    "с",
+}
+
+_TRACKING_PARAMS = {"oc", "fbclid", "gclid", "yclid"}
 
 
 class _HTMLTextExtractor(HTMLParser):
@@ -89,41 +151,122 @@ def _clean_html_snippet(raw: str) -> str:
     return re.sub(r"\s+", " ", text).strip()
 
 
+def _clean_tracking_params(url: str) -> str:
+    """Strip common tracking query parameters (utm_*, oc, fbclid, gclid, yclid)."""
+    try:
+        parsed = urlparse(url)
+        filtered = [
+            (k, v)
+            for k, v in parse_qsl(parsed.query, keep_blank_values=True)
+            if not k.lower().startswith("utm_") and k.lower() not in _TRACKING_PARAMS
+        ]
+        return urlunparse(parsed._replace(query=urlencode(filtered)))
+    except Exception:
+        return url
+
+
 def _extract_search_query(task_title: str) -> str:
-    """Turn a Russian task command into a crisp search query."""
-    stop_prefixes = (
-        "собери",
-        "найди",
-        "поищи",
-        "проанализируй",
-        "сделай",
-        "подготовь",
-        "напиши",
-        "составь",
-        "изучи",
-        "проверь",
-        "свежие новости про",
-        "свежие новости о",
-        "новости про",
-        "новости о",
-        "в сети",
-        "из сети",
-        "из интернета",
-        "в интернете",
-    )
-    q = (task_title or "").strip()
-    lowered = q.lower()
-    for prefix in stop_prefixes:
-        if lowered.startswith(prefix):
-            q = q[len(prefix) :].strip(" :,-«»\"'")
-            lowered = q.lower()
-    for suffix in ("в сети", "из сети", "из интернета", "в интернете"):
-        if q.lower().endswith(suffix):
-            q = q[: -len(suffix)].strip(" :,-")
-    return q or task_title.strip() or "искусственный интеллект"
+    """Turn a Russian task command into up to 5 crisp topic keywords."""
+    cleaned = re.sub(r"\bwhen:\S+", " ", task_title or "", flags=re.IGNORECASE)
+    tokens = re.findall(r"[А-ЯЁа-яёA-Za-z0-9]+(?:-[А-ЯЁа-яёA-Za-z0-9]+)*", cleaned)
+    keywords = [tok for tok in tokens if tok.lower() not in _FILLER_WORDS][:5]
+    if len(keywords) == 1 and keywords[0].lower() == "ии":
+        return "искусственный интеллект"
+    if keywords:
+        return " ".join(keywords)
+    return "искусственный интеллект"
 
 
-async def _search_tavily(query: str, api_key: str, max_results: int) -> list[dict[str, str]]:
+async def _resolve_google_news_url(
+    client: httpx.AsyncClient, url: str, fallback_url: str = ""
+) -> str:
+    """Unwrap news.google.com/rss/articles/... redirect links into direct publisher URLs."""
+    if "news.google.com/rss/articles/" not in (url or ""):
+        return _clean_tracking_params(url)
+
+    try:
+        resp = await client.get(url, headers=DEFAULT_HEADERS, timeout=6.0)
+        final_str = str(resp.url)
+        final_host = (urlparse(final_str).hostname or "").lower()
+        if "news.google.com" not in final_host and _is_safe_public_url(final_str):
+            return _clean_tracking_params(final_str)
+
+        m_sg = re.search(r'data-n-a-sg="([^"]+)"', resp.text)
+        m_ts = re.search(r'data-n-a-ts="([^"]+)"', resp.text)
+        if m_sg and m_ts and "/articles/" in url:
+            article_id = url.split("/articles/", 1)[1].split("?", 1)[0]
+            inner = json.dumps(
+                [
+                    "garturlreq",
+                    [
+                        [
+                            "ru",
+                            "RU",
+                            ["FINANCE_TOP_INDICES", "WEB_TEST_1_0_0"],
+                            None,
+                            None,
+                            1,
+                            1,
+                            "RU:ru",
+                            None,
+                            180,
+                            None,
+                            None,
+                            None,
+                            None,
+                            None,
+                            0,
+                            None,
+                            None,
+                            [1608992183, 723341000],
+                        ],
+                        "ru",
+                        "RU",
+                        1,
+                        [2, 3, 4, 8],
+                        1,
+                        0,
+                        "655000234",
+                        0,
+                        0,
+                        None,
+                        0,
+                    ],
+                    article_id,
+                    int(m_ts.group(1)),
+                    m_sg.group(1),
+                ]
+            )
+            outer = json.dumps([[["Fbv4je", inner, None, "generic"]]])
+            r3 = await client.post(
+                "https://news.google.com/_/DotsSplashUi/data/batchexecute",
+                data={"f.req": outer},
+                headers={
+                    **DEFAULT_HEADERS,
+                    "Content-Type": "application/x-www-form-urlencoded;charset=UTF-8",
+                },
+                timeout=6.0,
+            )
+            um = re.search(r'\\"(https?://[^\\"]+)\\"', r3.text)
+            if um:
+                decoded = (
+                    um.group(1)
+                    .replace("\\u003d", "=")
+                    .replace("\\u0026", "&")
+                    .replace("\\/", "/")
+                )
+                decoded_host = (urlparse(decoded).hostname or "").lower()
+                if "news.google.com" not in decoded_host and _is_safe_public_url(decoded):
+                    return _clean_tracking_params(decoded)
+    except Exception as exc:
+        logger.debug("Google News URL unwrap failed for %s: %s", url[:80], exc)
+
+    if fallback_url and _is_safe_public_url(fallback_url):
+        return _clean_tracking_params(fallback_url)
+    return url
+
+
+async def _search_tavily(query: str, api_key: str, max_results: int) -> list[dict[str, Any]]:
     async with httpx.AsyncClient(timeout=12.0) as client:
         resp = await client.post(
             "https://api.tavily.com/search",
@@ -143,15 +286,17 @@ async def _search_tavily(query: str, api_key: str, max_results: int) -> list[dic
             results.append(
                 {
                     "title": item.get("title") or url,
-                    "url": url,
+                    "url": _clean_tracking_params(url),
                     "snippet": (item.get("content") or "")[:280],
                     "source": "Tavily",
+                    "pub_date": "",
+                    "is_fresh": True,
                 }
             )
     return results
 
 
-async def _search_serper(query: str, api_key: str, max_results: int) -> list[dict[str, str]]:
+async def _search_serper(query: str, api_key: str, max_results: int) -> list[dict[str, Any]]:
     async with httpx.AsyncClient(timeout=12.0) as client:
         resp = await client.post(
             "https://google.serper.dev/search",
@@ -167,15 +312,17 @@ async def _search_serper(query: str, api_key: str, max_results: int) -> list[dic
             results.append(
                 {
                     "title": item.get("title") or url,
-                    "url": url,
+                    "url": _clean_tracking_params(url),
                     "snippet": (item.get("snippet") or "")[:280],
                     "source": "Serper",
+                    "pub_date": "",
+                    "is_fresh": True,
                 }
             )
     return results
 
 
-async def _search_brave(query: str, api_key: str, max_results: int) -> list[dict[str, str]]:
+async def _search_brave(query: str, api_key: str, max_results: int) -> list[dict[str, Any]]:
     async with httpx.AsyncClient(timeout=12.0) as client:
         resp = await client.get(
             "https://api.search.brave.com/res/v1/web/search",
@@ -191,46 +338,109 @@ async def _search_brave(query: str, api_key: str, max_results: int) -> list[dict
             results.append(
                 {
                     "title": item.get("title") or url,
-                    "url": url,
+                    "url": _clean_tracking_params(url),
                     "snippet": (item.get("description") or "")[:280],
                     "source": "Brave",
+                    "pub_date": "",
+                    "is_fresh": True,
                 }
             )
     return results
 
 
-async def _search_google_news_rss(client: httpx.AsyncClient, query: str, limit: int = 3) -> list[dict[str, str]]:
+async def _search_google_news_rss(
+    client: httpx.AsyncClient, query: str, limit: int = 3, fresh_hours: int = 48
+) -> list[dict[str, Any]]:
     try:
+        when_op = "when:1d" if fresh_hours <= 24 else ("when:2d" if fresh_hours <= 48 else "when:7d")
+        rss_query = query if "when:" in query.lower() else f"{query} {when_op}".strip()
         resp = await client.get(
             "https://news.google.com/rss/search",
-            params={"q": query, "hl": "ru", "gl": "RU", "ceid": "RU:ru"},
+            params={"q": rss_query, "hl": "ru", "gl": "RU", "ceid": "RU:ru"},
             headers=DEFAULT_HEADERS,
         )
         resp.raise_for_status()
         root = ET.fromstring(resp.text)
-        items = []
-        for item in root.findall(".//item")[:limit]:
+
+        parsed_items: list[dict[str, Any]] = []
+        for item in root.findall(".//item")[:20]:
             title = (item.findtext("title") or "").strip()
             link = (item.findtext("link") or "").strip()
-            pub_date = (item.findtext("pubDate") or "").strip()
+            raw_pub = (item.findtext("pubDate") or "").strip()
             source_el = item.find("source")
-            source_name = source_el.text.strip() if source_el is not None and source_el.text else "Google News"
+            source_name = (
+                source_el.text.strip()
+                if source_el is not None and source_el.text
+                else "Google News"
+            )
+            source_url = source_el.attrib.get("url", "").strip() if source_el is not None else ""
+
+            pub_dt: datetime | None = None
+            if raw_pub:
+                try:
+                    dt = parsedate_to_datetime(raw_pub)
+                    pub_dt = dt.replace(tzinfo=timezone.utc) if dt.tzinfo is None else dt.astimezone(timezone.utc)
+                except Exception:
+                    pub_dt = None
+
             if title and link:
-                items.append(
+                parsed_items.append(
                     {
                         "title": title,
-                        "url": link,
-                        "snippet": f"Опубликовано ({source_name}): {pub_date}" if pub_date else source_name,
-                        "source": source_name,
+                        "link": link,
+                        "raw_pub": raw_pub,
+                        "pub_dt": pub_dt,
+                        "source_name": source_name,
+                        "source_url": source_url,
                     }
                 )
+
+        if not parsed_items:
+            return []
+
+        min_dt = datetime.min.replace(tzinfo=timezone.utc)
+        parsed_items.sort(key=lambda x: x["pub_dt"] or min_dt, reverse=True)
+        cutoff = datetime.now(timezone.utc) - timedelta(hours=fresh_hours)
+        fresh_items = [x for x in parsed_items if x["pub_dt"] is not None and x["pub_dt"] >= cutoff]
+
+        if fresh_items:
+            chosen = fresh_items[:limit]
+            is_fresh = True
+        else:
+            chosen = parsed_items[:limit]
+            is_fresh = False
+
+        resolved_urls = await asyncio.gather(
+            *(
+                _resolve_google_news_url(client, it["link"], it["source_url"])
+                for it in chosen
+            )
+        )
+
+        items: list[dict[str, Any]] = []
+        for it, direct_url in zip(chosen, resolved_urls):
+            pub_str = it["pub_dt"].strftime("%d.%m.%Y %H:%M UTC") if it["pub_dt"] else it["raw_pub"]
+            items.append(
+                {
+                    "title": it["title"],
+                    "url": direct_url,
+                    "snippet": (
+                        f"Опубликовано ({it['source_name']}): {pub_str}"
+                        if pub_str
+                        else it["source_name"]
+                    ),
+                    "source": it["source_name"],
+                    "pub_date": pub_str,
+                    "is_fresh": is_fresh,
+                }
+            )
         return items
     except Exception as exc:
         logger.debug("Google News RSS error: %s", exc)
         return []
 
 
-async def _search_wikipedia_ru(client: httpx.AsyncClient, query: str, limit: int = 2) -> list[dict[str, str]]:
+async def _search_wikipedia_ru(client: httpx.AsyncClient, query: str, limit: int = 2) -> list[dict[str, Any]]:
     try:
         resp = await client.get(
             "https://ru.wikipedia.org/w/api.php",
@@ -257,6 +467,8 @@ async def _search_wikipedia_ru(client: httpx.AsyncClient, query: str, limit: int
                     "url": url,
                     "snippet": _clean_html_snippet(row.get("snippet", ""))[:260],
                     "source": "Wikipedia",
+                    "pub_date": "",
+                    "is_fresh": False,
                 }
             )
         return items
@@ -265,11 +477,18 @@ async def _search_wikipedia_ru(client: httpx.AsyncClient, query: str, limit: int
         return []
 
 
-async def _search_hackernews(client: httpx.AsyncClient, query: str, limit: int = 2) -> list[dict[str, str]]:
+async def _search_hackernews(
+    client: httpx.AsyncClient, query: str, limit: int = 2, fresh_hours: int = 48
+) -> list[dict[str, Any]]:
     try:
+        cutoff = int(time.time()) - max(1, int(fresh_hours)) * 3600
         resp = await client.get(
-            "https://hn.algolia.com/api/v1/search",
-            params={"query": query, "hitsPerPage": limit},
+            "https://hn.algolia.com/api/v1/search_by_date",
+            params={
+                "query": query,
+                "hitsPerPage": limit,
+                "numericFilters": f"created_at_i>{cutoff}",
+            },
             headers=DEFAULT_HEADERS,
         )
         resp.raise_for_status()
@@ -280,13 +499,21 @@ async def _search_hackernews(client: httpx.AsyncClient, query: str, limit: int =
             url = (hit.get("url") or "").strip() or (
                 f"https://news.ycombinator.com/item?id={hit.get('objectID')}" if hit.get("objectID") else ""
             )
+            created_i = hit.get("created_at_i")
+            pub_str = (
+                datetime.fromtimestamp(int(created_i), tz=timezone.utc).strftime("%d.%m.%Y %H:%M UTC")
+                if created_i
+                else ""
+            )
             if title and url:
                 items.append(
                     {
                         "title": title,
-                        "url": url,
+                        "url": _clean_tracking_params(url),
                         "snippet": f"Обсуждение HN ({hit.get('points', 0)} баллов, {hit.get('num_comments', 0)} комм.)",
                         "source": "HackerNews",
+                        "pub_date": pub_str,
+                        "is_fresh": True,
                     }
                 )
         return items
@@ -295,8 +522,10 @@ async def _search_hackernews(client: httpx.AsyncClient, query: str, limit: int =
         return []
 
 
-async def search_web(query: str, max_results: int = 5) -> tuple[str, list[dict[str, str]]]:
-    """Search the live internet using configured key or built-in multi-source web APIs."""
+async def search_web(
+    query: str, max_results: int = 5, fresh_hours: int = 48
+) -> tuple[str, list[dict[str, Any]]]:
+    """Search the live internet with freshness filtering and direct URL unwrapping."""
     clean_query = _extract_search_query(query)
 
     tavily_key = os.getenv("TAVILY_API_KEY", "").strip()
@@ -326,19 +555,23 @@ async def search_web(query: str, max_results: int = 5) -> tuple[str, list[dict[s
         except Exception as exc:
             logger.warning("Brave failed, falling back: %s", exc)
 
-    async with httpx.AsyncClient(timeout=8.5, follow_redirects=True) as client:
-        news_task = _search_google_news_rss(client, clean_query, limit=3)
+    async with httpx.AsyncClient(timeout=9.0, follow_redirects=True) as client:
+        news_task = _search_google_news_rss(client, clean_query, limit=max_results, fresh_hours=fresh_hours)
+        hn_task = _search_hackernews(client, clean_query, limit=2, fresh_hours=fresh_hours)
         wiki_task = _search_wikipedia_ru(client, clean_query, limit=2)
-        hn_task = _search_hackernews(client, clean_query, limit=2)
-        news_res, wiki_res, hn_res = await asyncio.gather(news_task, wiki_task, hn_task)
+        news_res, hn_res, wiki_res = await asyncio.gather(news_task, hn_task, wiki_task)
 
-    combined = news_res + wiki_res + hn_res
+    combined = news_res + hn_res
+    if len(news_res) < max_results:
+        combined += wiki_res
+
     if not combined and clean_query != "искусственный интеллект":
-        # Fallback broad query if narrow Russian phrase returned 0 hits on RSS
-        async with httpx.AsyncClient(timeout=8.5, follow_redirects=True) as client:
-            combined = await _search_google_news_rss(client, "технологии ИИ", limit=3)
+        async with httpx.AsyncClient(timeout=9.0, follow_redirects=True) as client:
+            combined = await _search_google_news_rss(
+                client, "искусственный интеллект", limit=max_results, fresh_hours=fresh_hours
+            )
 
-    deduped: list[dict[str, str]] = []
+    deduped: list[dict[str, Any]] = []
     seen_urls: set[str] = set()
     for item in combined:
         if item["url"] not in seen_urls:
@@ -387,28 +620,31 @@ async def fetch_webpage(url: str, max_chars: int = 1800) -> dict[str, str]:
     return {"url": url, "title": title, "excerpt": body}
 
 
-async def research_topic(query: str, max_sources: int = 3) -> dict[str, Any]:
-    """Search the web and read top direct webpages to assemble grounded research context."""
-    provider, results = await search_web(query, max_results=5)
+async def research_topic(
+    query: str, max_sources: int = 3, fresh_hours: int = 48
+) -> dict[str, Any]:
+    """Search the web for fresh articles, unwrap links, and assemble grounded context."""
+    provider, results = await search_web(query, max_results=max(5, max_sources), fresh_hours=fresh_hours)
+    clean_query = _extract_search_query(query)
     if not results:
         return {
-            "query": query,
+            "query": clean_query,
             "provider": provider,
             "sources": [],
             "context_text": "Поиск в сети не вернул открытых страниц по данному запросу.",
         }
 
-    # Prefer fetching direct readable pages (skip opaque Google News redirect wrappers when possible)
     direct_candidates = [r for r in results if "news.google.com/rss/articles" not in r["url"]][:2]
     fetched_pages = await asyncio.gather(
         *(fetch_webpage(item["url"], max_chars=900) for item in direct_candidates)
     )
     excerpt_by_url = {p["url"]: p["excerpt"] for p in fetched_pages if p.get("excerpt")}
 
-    final_sources: list[dict[str, str]] = []
+    final_sources: list[dict[str, Any]] = []
     context_lines: list[str] = []
     for item in results[:max_sources]:
         excerpt = excerpt_by_url.get(item["url"], "")
+        pub_date = item.get("pub_date", "")
         final_sources.append(
             {
                 "title": item["title"][:120],
@@ -416,13 +652,16 @@ async def research_topic(query: str, max_sources: int = 3) -> dict[str, Any]:
                 "snippet": item.get("snippet", "")[:220],
                 "excerpt": excerpt[:420],
                 "source": item.get("source", "Web"),
+                "pub_date": pub_date,
+                "is_fresh": bool(item.get("is_fresh", False)),
             }
         )
         detail = excerpt[:320] if excerpt else item.get("snippet", "")
-        context_lines.append(f"- {item['title']} ({item['url']}): {detail}")
+        date_tag = f" [{pub_date}]" if pub_date else ""
+        context_lines.append(f"- {item['title']}{date_tag} ({item['url']}): {detail}")
 
     return {
-        "query": _extract_search_query(query),
+        "query": clean_query,
         "provider": provider,
         "sources": final_sources,
         "context_text": "\n".join(context_lines),
