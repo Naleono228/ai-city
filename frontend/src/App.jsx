@@ -404,7 +404,7 @@ export default function App() {
       : null;
 
   return (
-    <main className="app-root">
+    <main className="app-root" data-atmosphere={atmosphere}>
       <SceneErrorBoundary>
         <CityScene
           buildings={cityState.buildings}

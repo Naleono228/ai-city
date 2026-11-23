@@ -201,6 +201,8 @@ export default function AgentFigures({
           z: target.z,
           rotY: 0,
           walkPhase: agent.id * 0.65,
+          seated: Boolean(target.seated),
+          seatBlend: target.seated ? 1 : 0,
           currentBuildingName: target.buildingName,
           lastTargetKey: target.key,
           route: [],
@@ -221,6 +223,7 @@ export default function AgentFigures({
         nav.routeIndex = 0;
         nav.lastTargetKey = target.key;
         nav.currentBuildingName = target.buildingName;
+        nav.seated = Boolean(target.seated);
         nav.lookAtX = target.lookAtX;
         nav.lookAtZ = target.lookAtZ;
       }
@@ -256,23 +259,27 @@ export default function AgentFigures({
         }
       }
 
+      const shouldSit = !moving && nav.seated;
+      nav.seatBlend = THREE.MathUtils.lerp(nav.seatBlend, shouldSit ? 1 : 0, Math.min(1, dt * 8));
+      const seatDrop = nav.seatBlend * 0.16;
+
       if (agentPositionsRef?.current) {
         agentPositionsRef.current.set(agent.id, {
           x: nav.x,
-          y: 0.2,
+          y: 0.2 - seatDrop,
           z: nav.z,
           buildingId: agent.target_building_id || agent.building_id,
         });
       }
 
-      // Compose root matrix
+      // Compose root matrix (stays on floor Y=0.18 so ground shadow/halo never sink)
       euler.set(0, nav.rotY, 0);
       quat.setFromEuler(euler);
       root.compose(pos.set(nav.x, 0.18, nav.z), quat, scale.set(1, 1, 1));
 
       const bobY = moving
         ? Math.abs(Math.sin(nav.walkPhase)) * 0.09
-        : Math.sin(t * 2.2 + agent.id) * 0.02;
+        : Math.sin(t * 2.2 + agent.id) * 0.02 * (1 - nav.seatBlend * 0.6);
 
       // Contact shadow disc
       euler.set(-Math.PI / 2, 0, 0);
@@ -287,39 +294,41 @@ export default function AgentFigures({
       out.copy(root).multiply(local);
       haloRef.current?.setMatrixAt(i, out);
 
-      // Torso, collar, head, hair, hit proxy (identity rotation in root space)
+      // Torso, collar, head, hair, hit proxy (lowered to chair seat when seated)
       quat.identity();
-      local.compose(pos.set(0, 0.68 + bobY, 0), quat, scale.set(1, 1, 1));
+      local.compose(pos.set(0, 0.68 + bobY - seatDrop, 0), quat, scale.set(1, 1, 1));
       out.copy(root).multiply(local);
       torsoRef.current?.setMatrixAt(i, out);
 
-      local.compose(pos.set(0, 0.93 + bobY, 0), quat, scale);
+      local.compose(pos.set(0, 0.93 + bobY - seatDrop, 0), quat, scale);
       out.copy(root).multiply(local);
       collarRef.current?.setMatrixAt(i, out);
 
-      local.compose(pos.set(0, 1.12 + bobY, 0), quat, scale);
+      local.compose(pos.set(0, 1.12 + bobY - seatDrop, 0), quat, scale);
       out.copy(root).multiply(local);
       headRef.current?.setMatrixAt(i, out);
 
-      local.compose(pos.set(0, 1.14 + bobY, -0.02), quat, scale);
+      local.compose(pos.set(0, 1.14 + bobY - seatDrop, -0.02), quat, scale);
       out.copy(root).multiply(local);
       hairRef.current?.setMatrixAt(i, out);
 
-      local.compose(pos.set(0, 0.9, 0), quat, scale);
+      local.compose(pos.set(0, 0.9 - seatDrop, 0), quat, scale);
       out.copy(root).multiply(local);
       hitRef.current?.setMatrixAt(i, out);
 
-      // Legs (left, right)
+      // Legs (bent forward onto chair when seated, swinging when walking)
       const legSwing = moving ? Math.sin(nav.walkPhase) * 0.58 : 0;
+      const leftLegRot = THREE.MathUtils.lerp(legSwing, -1.25, nav.seatBlend);
+      const rightLegRot = THREE.MathUtils.lerp(-legSwing, -1.25, nav.seatBlend);
       off.makeTranslation(0, -0.18, 0);
 
-      pivot.makeTranslation(-0.1, 0.38 + bobY, 0);
-      rotX.makeRotationX(legSwing);
+      pivot.makeTranslation(-0.1, 0.38 + bobY - seatDrop, 0);
+      rotX.makeRotationX(leftLegRot);
       out.copy(root).multiply(pivot).multiply(rotX).multiply(off);
       legsRef.current?.setMatrixAt(i * 2, out);
 
-      pivot.makeTranslation(0.1, 0.38 + bobY, 0);
-      rotX.makeRotationX(-legSwing);
+      pivot.makeTranslation(0.1, 0.38 + bobY - seatDrop, 0);
+      rotX.makeRotationX(rightLegRot);
       out.copy(root).multiply(pivot).multiply(rotX).multiply(off);
       legsRef.current?.setMatrixAt(i * 2 + 1, out);
 
@@ -331,24 +340,24 @@ export default function AgentFigures({
           : 0;
       off.makeTranslation(0, -0.16, 0);
 
-      pivot.makeTranslation(-0.27, 0.88 + bobY, 0);
+      pivot.makeTranslation(-0.27, 0.88 + bobY - seatDrop, 0);
       rotX.makeRotationX(-armSwing);
       out.copy(root).multiply(pivot).multiply(rotX).multiply(off);
       armsRef.current?.setMatrixAt(i * 2, out);
 
-      pivot.makeTranslation(0.27, 0.88 + bobY, 0);
+      pivot.makeTranslation(0.27, 0.88 + bobY - seatDrop, 0);
       rotX.makeRotationX(armSwing);
       out.copy(root).multiply(pivot).multiply(rotX).multiply(off);
       armsRef.current?.setMatrixAt(i * 2 + 1, out);
 
       // Active badge
       if (agent.status === "idle") {
-        local.compose(pos.set(0, 1.66, 0), quat, scale.set(0, 0, 0));
+        local.compose(pos.set(0, 1.66 - seatDrop, 0), quat, scale.set(0, 0, 0));
       } else {
         euler.set(0, t * 2.0 + agent.id, 0);
         quat.setFromEuler(euler);
         local.compose(
-          pos.set(0, 1.66 + Math.sin(t * 3 + agent.id) * 0.05, 0),
+          pos.set(0, 1.66 - seatDrop + Math.sin(t * 3 + agent.id) * 0.05, 0),
           quat,
           scale.set(1, 1, 1)
         );

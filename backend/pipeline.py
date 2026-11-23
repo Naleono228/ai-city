@@ -398,9 +398,9 @@ class PipelineManager:
         self.engine.set_activity(aid, "queue", "⏳ Очередь проверки…", max(0.0, prog - 0.05), task_id)
         verify_sys = (
             "Ты Главный ИИ-Мэр AI City. Проверь отчёт исполнителя по критериям и детерминированному чек-листу.\n"
-            "Ответь строго в 2 строки:\n"
+            "Ответь строго в 2 короткие строки (не более 12 слов в каждой):\n"
             "ВЕРДИКТ: OK|FAIL — краткая причина\n"
-            "УРОК: одно проверяемое правило не длиннее 200 символов"
+            "УРОК: одно конкретное правило до 100 символов"
         )
         verify_user = (
             f"Задача: {title}\n"
@@ -454,13 +454,13 @@ class PipelineManager:
             )
 
         rev_channel = "#разработка" if rev_ag.get("name") == "Страж-06" else "#академия"
-        summary_marks = " · ".join(f"{'✓' if c['ok'] else '✕'} {c['label']}" for c in checklist)
+        verdict_short = (verdict_reason or "").strip().replace("\n", " ")[:90]
 
         async with get_db() as db:
             await self.engine._post_message(
                 db,
                 rev_channel,
-                f"Чек-лист ({title[:45]}): {summary_marks}",
+                f"{'✓' if verdict_ok else '✕'} Проверка «{title[:42]}»: {verdict_short}",
                 agent_id=aid,
                 sender_name=rev_ag.get("name", step_name),
                 sender_role=rev_ag.get("role", ""),
@@ -468,7 +468,7 @@ class PipelineManager:
             await self.engine._post_message(
                 db,
                 dept_channel,
-                f"Вердикт: {'OK' if verdict_ok else 'FAIL'} — {verdict_reason}",
+                f"Итог «{title[:40]}»: {'OK' if verdict_ok else 'FAIL'} — {verdict_short}",
                 agent_id=None,
                 sender_name="Главный ИИ-Мэр",
                 sender_role="Supervisor",
@@ -590,14 +590,11 @@ class PipelineManager:
                     plan = await self._step_plan(title, department, chain, is_code_audit)
                     current_query = (plan.get("search_query") or "").strip() or _extract_search_query(title)
                     async with get_db() as db:
-                        plan_steps_txt = " ".join(
-                            f"{i + 1}) {st}" for i, st in enumerate(plan.get("steps", [])[:4])
-                        )
-                        criteria_txt = "; ".join(plan.get("criteria", [])[:3])
+                        plan_steps_txt = " · ".join(str(st)[:42] for st in plan.get("steps", [])[:2])
                         await self.engine._post_message(
                             db,
                             dept_channel,
-                            f"План «{title}»: {plan_steps_txt} Критерии: {criteria_txt}",
+                            f"План «{title[:45]}»: {plan_steps_txt}",
                             agent_id=None,
                             sender_name="Главный ИИ-Мэр",
                             sender_role="Supervisor",
@@ -686,7 +683,7 @@ class PipelineManager:
                                 await self.engine._post_message(
                                     db,
                                     "#академия",
-                                    f"Забраковала подборку («{verdict_reason}») — запускаю авто-перепоиск (1/1) с запросом «{refined_query}».",
+                                    f"Повтор — авто-перепоиск (1/1): «{refined_query[:45]}» ({verdict_reason[:50]}).",
                                     agent_id=aid,
                                     sender_name=rev_ag.get("name", step["agent_name"]),
                                     sender_role=rev_ag.get("role", ""),
@@ -882,9 +879,9 @@ class PipelineManager:
                             ),
                         )
 
-                        rec_msg = f"Правило записано в city.db: «{lesson_insight}»"
+                        rec_msg = f"Правило ({department}): «{lesson_insight[:80]}»."
                         if not verdict_ok:
-                            rec_msg += f" Прошлая ошибка → {exec_name} идёт на курс в Академию."
+                            rec_msg += f" → {exec_name} в Академию."
                         await self.engine._post_message(
                             db,
                             "#академия",

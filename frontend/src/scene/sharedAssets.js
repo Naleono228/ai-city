@@ -400,6 +400,48 @@ export const SHARED_MATERIALS = {
     roughness: 0.45,
     metalness: 0.5,
   }),
+  keyboardDark: new THREE.MeshStandardMaterial({
+    color: "#1e293b",
+    roughness: 0.52,
+    metalness: 0.2,
+  }),
+  coffeeCeramic: new THREE.MeshStandardMaterial({
+    color: "#f8fafc",
+    roughness: 0.32,
+    metalness: 0.05,
+  }),
+  lampShadeGlow: new THREE.MeshStandardMaterial({
+    color: "#fef3c7",
+    emissive: new THREE.Color("#fbbf24"),
+    emissiveIntensity: 0.9,
+    roughness: 0.4,
+  }),
+  terracottaPot: new THREE.MeshStandardMaterial({
+    color: "#b46945",
+    roughness: 0.85,
+    metalness: 0.04,
+  }),
+  indoorPlant: new THREE.MeshStandardMaterial({
+    color: "#3f8f4e",
+    roughness: 0.82,
+    metalness: 0.02,
+  }),
+  ledGreen: new THREE.MeshBasicMaterial({
+    color: "#22c55e",
+    toneMapped: false,
+  }),
+  ledCyan: new THREE.MeshBasicMaterial({
+    color: "#38bdf8",
+    toneMapped: false,
+  }),
+  ledAmber: new THREE.MeshBasicMaterial({
+    color: "#f59e0b",
+    toneMapped: false,
+  }),
+  ledWhite: new THREE.MeshBasicMaterial({
+    color: "#ffffff",
+    toneMapped: false,
+  }),
   bookshelfWood: new THREE.MeshStandardMaterial({
     color: "#7c4f2b",
     roughness: 0.75,
@@ -501,6 +543,22 @@ export function getAgentJacketMaterial(color) {
   return agentJacketCache.get(color);
 }
 
+const rugMaterialCache = new Map();
+export function getRugMaterial(color = "#2563eb") {
+  if (!rugMaterialCache.has(color)) {
+    const muted = new THREE.Color(color).lerp(new THREE.Color("#e8dfd1"), 0.72);
+    rugMaterialCache.set(
+      color,
+      new THREE.MeshStandardMaterial({
+        color: muted,
+        roughness: 0.96,
+        metalness: 0.0,
+      })
+    );
+  }
+  return rugMaterialCache.get(color);
+}
+
 /**
  * Render an Academy stand board or laptop screen texture (512x320) with wrapping.
  */
@@ -571,6 +629,14 @@ export const SHARED_GEOMETRIES = {
   cafeTableTop: new THREE.CylinderGeometry(0.65, 0.65, 0.07, 16),
   cafeTablePedestal: new THREE.CylinderGeometry(0.07, 0.24, 0.68, 10),
   coffeeCup: new THREE.CylinderGeometry(0.06, 0.045, 0.09, 10),
+  keyboard: new THREE.BoxGeometry(0.52, 0.025, 0.18),
+  lampBase: new THREE.CylinderGeometry(0.08, 0.1, 0.03, 10),
+  lampStem: new THREE.CylinderGeometry(0.018, 0.018, 0.28, 6),
+  lampShade: new THREE.ConeGeometry(0.11, 0.12, 10),
+  planterPot: new THREE.CylinderGeometry(0.32, 0.24, 0.44, 10),
+  plantFoliage: new THREE.DodecahedronGeometry(0.36, 1),
+  serverRack: new THREE.BoxGeometry(0.85, 1.85, 0.65),
+  serverLed: new THREE.BoxGeometry(0.09, 0.04, 0.03),
   agentTorso: new THREE.BoxGeometry(0.42, 0.54, 0.26),
   agentCollar: new THREE.BoxGeometry(0.24, 0.08, 0.28),
   agentHead: new THREE.SphereGeometry(0.18, 12, 12),

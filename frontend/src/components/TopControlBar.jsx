@@ -51,7 +51,7 @@ export default function TopControlBar({
   return (
     <header className="top-hud-wrap">
       <div className="paris-glass top-control-bar">
-        {/* Brand + Live Status */}
+        {/* Left: Brand + Live Status */}
         <div className="brand-group">
           <span className={`live-indicator ${error ? "offline" : ""}`} />
           <div className="brand-texts">
@@ -63,48 +63,12 @@ export default function TopControlBar({
                   ? "Web + OpenAI"
                   : models?.provider === "agy"
                     ? "Web + 3-Tier LLM"
-                    : "Web Search Live"}
+                    : "Web Search"}
             </span>
           </div>
         </div>
 
-        {/* Counters */}
-        <div className="counters-group">
-          <div className="counter-chip" title="Решено задач">
-            <span className="counter-val" data-testid="tasks-done-count">
-              {stats.tasks_done ?? 0}
-            </span>
-            <span className="counter-lbl">Задач</span>
-          </div>
-          <div className="counter-chip" title="Активных агентов">
-            <span className="counter-val">
-              {stats.active_agents ?? 0}/{stats.total_agents ?? 35}
-            </span>
-            <span className="counter-lbl">Акт.</span>
-          </div>
-          <div className="counter-chip llm-chip" title={queueTitle}>
-            <span className="counter-val">
-              LLM {q.in_flight ?? 0}/{q.max_concurrent ?? 2}
-            </span>
-            <span className="counter-lbl">⏳{q.waiting ?? 0}</span>
-          </div>
-          <button
-            type="button"
-            className={`counter-chip clickable ${academyOpen ? "active" : ""}`}
-            onClick={() => setAcademyOpen((prev) => !prev)}
-            title="Академия: правила, эволюция Мэра и расписание"
-          >
-            <span className="counter-val">{stats.total_lessons ?? lessons.length}</span>
-            <span className="counter-lbl">Правил ▾</span>
-          </button>
-          <div className="counter-chip fps-chip" title="Частота кадров 3D-сцены">
-            <span className="counter-val" ref={fpsElRef}>
-              60 FPS
-            </span>
-          </div>
-        </div>
-
-        {/* Quick Navigation */}
+        {/* Center: Compact Segmented District Navigation */}
         <nav className="nav-buildings-group" aria-label="Быстрый переход к зданиям">
           <button
             type="button"
@@ -113,6 +77,7 @@ export default function TopControlBar({
               e.currentTarget.blur();
               onSelectOverview();
             }}
+            title="Общий вид города"
           >
             Город
           </button>
@@ -125,16 +90,17 @@ export default function TopControlBar({
                 e.currentTarget.blur();
                 onSelectBuilding(b.id);
               }}
+              title={b.name}
             >
               <span className="nav-dot" style={{ backgroundColor: b.color }} />
-              {b.name}
+              <span>{b.name}</span>
             </button>
           ))}
         </nav>
 
-        {/* Atmosphere, Speed, Pause, Bubbles, Mayor Evolution & Messenger Controls */}
+        {/* Right: Unified Controls Cluster */}
         <div className="sim-controls-group">
-          <div className="atmo-segmented" role="group" aria-label="Атмосфера Парижа">
+          <div className="segmented-track" role="group" aria-label="Атмосфера Парижа">
             {ATMOSPHERE_OPTIONS.map((opt) => (
               <button
                 key={opt.id}
@@ -143,50 +109,55 @@ export default function TopControlBar({
                 onClick={() => onChangeAtmosphere?.(opt.id)}
                 title={opt.label}
               >
-                <span>{opt.icon}</span>
-                <span className="atmo-lbl"> {opt.label}</span>
+                {opt.icon}
               </button>
             ))}
           </div>
 
-          <div className="speed-segmented" role="group" aria-label="Скорость симуляции">
+          <span className="hud-divider" aria-hidden="true" />
+
+          <div className="segmented-track" role="group" aria-label="Скорость симуляции">
             {[1, 2, 4].map((spd) => (
               <button
                 key={spd}
                 type="button"
                 className={`seg-btn ${Number(simulation?.speed) === spd ? "active" : ""}`}
                 onClick={() => onChangeSpeed(spd)}
+                title={`Скорость ${spd}x`}
               >
                 {spd}x
               </button>
             ))}
           </div>
 
+          <span className="hud-divider" aria-hidden="true" />
+
           <button
             type="button"
-            className={`ctrl-btn ${simulation?.paused ? "warning" : ""}`}
+            className={`ctrl-btn icon-only ${simulation?.paused ? "warning" : ""}`}
             onClick={onTogglePause}
+            title={simulation?.paused ? "Продолжить симуляцию" : "Пауза симуляции"}
           >
-            {simulation?.paused ? "▶ Старт" : "⏸ Пауза"}
+            {simulation?.paused ? "▶" : "⏸"}
           </button>
 
           <button
             type="button"
-            className={`ctrl-btn ${showBubbles ? "active" : ""}`}
+            className={`ctrl-btn icon-only ${showBubbles ? "active" : ""}`}
             onClick={onToggleBubbles}
             title="Показывать облачка сообщений над головами агентов"
           >
-            💬 Облачка
+            💬
           </button>
 
           <button
             type="button"
-            className="ctrl-btn evo-btn"
+            className={`ctrl-btn icon-only ${isEvolving ? "active" : ""}`}
             disabled={isEvolving}
             onClick={onRunEvolution}
-            title="Запустить безопасную Git-эволюцию под контролем Главного ИИ-Мэра"
+            title="Запустить практическую Git-эволюцию под контролем Главного ИИ-Мэра"
           >
-            {isEvolving ? "🧬 Проверка..." : "🧬 Эволюция"}
+            {isEvolving ? "⏳" : "🧬"}
           </button>
 
           <button
@@ -196,6 +167,42 @@ export default function TopControlBar({
           >
             ✉ Чат
           </button>
+        </div>
+      </div>
+
+      {/* Secondary Mini-Badges Strip */}
+      <div className="hud-mini-badges" aria-label="Счётчики и статус">
+        <div className="mini-badge" title="Решено задач">
+          <span className="mini-badge-val" data-testid="tasks-done-count">
+            {stats.tasks_done ?? 0}
+          </span>
+          <span className="mini-badge-lbl">задач</span>
+        </div>
+        <div className="mini-badge" title="Активных агентов">
+          <span className="mini-badge-val">
+            {stats.active_agents ?? 0}/{stats.total_agents ?? 35}
+          </span>
+          <span className="mini-badge-lbl">акт.</span>
+        </div>
+        <div className="mini-badge" title={queueTitle}>
+          <span className="mini-badge-val">
+            LLM {q.in_flight ?? 0}/{q.max_concurrent ?? 2}
+          </span>
+          <span className="mini-badge-lbl">⏳{q.waiting ?? 0}</span>
+        </div>
+        <button
+          type="button"
+          className={`mini-badge clickable ${academyOpen ? "active" : ""}`}
+          onClick={() => setAcademyOpen((prev) => !prev)}
+          title="Академия: правила, эволюция Мэра и расписание"
+        >
+          <span className="mini-badge-val">{stats.total_lessons ?? lessons.length}</span>
+          <span className="mini-badge-lbl">правил ▾</span>
+        </button>
+        <div className="mini-badge fps-badge" title="Частота кадров 3D-сцены">
+          <span className="mini-badge-val" ref={fpsElRef}>
+            60 FPS
+          </span>
         </div>
       </div>
 

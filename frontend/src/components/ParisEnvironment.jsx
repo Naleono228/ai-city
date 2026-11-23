@@ -542,16 +542,17 @@ function SeineCruiseBoat() {
 
   useFrame((state) => {
     if (!boatRef.current) return;
-    const t = state.clock.elapsedTime * 0.22;
-    const x = Math.sin(t) * 34;
-    const movingRight = Math.cos(t) >= 0;
-    boatRef.current.position.x = x;
-    boatRef.current.position.z = movingRight ? 3.2 : -3.2;
-    boatRef.current.rotation.y = movingRight ? Math.PI / 2 : -Math.PI / 2;
+    const t = state.clock.elapsedTime * 0.26;
+    const x = 16.8 + Math.sin(t) * 3.8;
+    const z = Math.cos(t) * 2.4;
+    const dx = 3.8 * Math.cos(t);
+    const dz = -2.4 * Math.sin(t);
+    boatRef.current.position.set(x, 0.22 + Math.sin(t * 6) * 0.03, z);
+    boatRef.current.rotation.y = Math.atan2(dx, dz);
   });
 
   return (
-    <group ref={boatRef} position={[0, 0.22, 3.2]}>
+    <group ref={boatRef} position={[16.8, 0.22, 2.4]}>
       <mesh castShadow>
         <boxGeometry args={[1.45, 0.36, 4.4]} />
         <meshStandardMaterial color="#f8fafc" roughness={0.42} />

@@ -132,12 +132,51 @@ export const BRIDGE_X = [-26, 26];
 
 export function getStationPosition(buildingName, stationIndex = 0) {
   const meta = PARIS_BUILDINGS[buildingName] || PARIS_BUILDINGS["Академия"];
-  const station = meta.stations[stationIndex % meta.stations.length];
+  const idx = stationIndex % meta.stations.length;
+  const station = meta.stations[idx];
+
+  if (buildingName === "Кафе") {
+    if (idx === 0) {
+      return {
+        x: meta.x + station.dx,
+        z: meta.z + station.dz,
+        lookAtX: meta.x + station.lookDx,
+        lookAtZ: meta.z + station.lookDz,
+        seated: false,
+      };
+    }
+    const side = idx % 2 === 0 ? 0.92 : -0.92;
+    return {
+      x: meta.x + station.dx + side,
+      z: meta.z + station.dz,
+      lookAtX: meta.x + station.dx,
+      lookAtZ: meta.z + station.dz,
+      seated: true,
+    };
+  }
+
+  const isDesk = buildingName !== "Академия" || idx >= 1;
+  if (!isDesk) {
+    return {
+      x: meta.x + station.dx,
+      z: meta.z + station.dz,
+      lookAtX: meta.x + station.lookDx,
+      lookAtZ: meta.z + station.lookDz,
+      seated: false,
+    };
+  }
+
+  const vx = station.dx - station.lookDx;
+  const vz = station.dz - station.lookDz;
+  const len = Math.hypot(vx, vz) || 1;
+  const seatOffset = (buildingName === "Академия" ? 0.8 : 1.0) * 0.95;
+
   return {
-    x: meta.x + station.dx,
-    z: meta.z + station.dz,
+    x: meta.x + station.dx + (vx / len) * seatOffset,
+    z: meta.z + station.dz + (vz / len) * seatOffset,
     lookAtX: meta.x + station.lookDx,
     lookAtZ: meta.z + station.lookDz,
+    seated: true,
   };
 }
 
@@ -152,6 +191,7 @@ export function getAcademyStandPosition(stage = 1, slot = 0) {
     lookAtZ: acad.z + ACADEMY_STAND_Z,
     buildingName: "Академия",
     outdoor: false,
+    seated: false,
   };
 }
 
@@ -177,6 +217,7 @@ export function getAgentTarget(agent) {
       lookAtZ: cafe.z + seat.lookDz,
       buildingName: "Кафе",
       outdoor: true,
+      seated: true,
       key: `terrace:${idx}`,
     };
   }

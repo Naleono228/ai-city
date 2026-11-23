@@ -445,7 +445,7 @@ class AcademyManager:
                 await self.engine._post_message(
                     db,
                     "#академия",
-                    f"{agent['name']} начинает курс: «{rule_text}» (повод: {case_tag}).",
+                    f"{agent['name']} → курс: «{rule_text[:65]}» ({case_tag}).",
                     agent_id=mentor.get("id"),
                     sender_name=mentor["name"],
                     sender_role=mentor.get("role", ""),
@@ -688,7 +688,7 @@ class AcademyManager:
                     await self.engine._post_message(
                         db,
                         "#академия",
-                        f"✓ ЗАЧЁТ: {agent['name']} 3/3 — правило «{rule_text}» записано в city.db (+25 XP).",
+                        f"✓ ЗАЧЁТ: {agent['name']} 3/3 (+25 XP) — «{rule_text[:65]}».",
                         agent_id=rev_id,
                         sender_name=reviewer["name"],
                         sender_role=reviewer.get("role", ""),
@@ -723,7 +723,7 @@ class AcademyManager:
                     await self.engine._post_message(
                         db,
                         "#академия",
-                        f"Незачёт {solved}/3 для {agent['name']} — {first_fail_label}.",
+                        f"✕ Незачёт: {agent['name']} ({solved}/3) — {first_fail_label}.",
                         agent_id=rev_id,
                         sender_name=reviewer["name"],
                         sender_role=reviewer.get("role", ""),
@@ -787,64 +787,41 @@ class AcademyManager:
                 pass
 
     async def prometheus_ideas(self, db: aiosqlite.Connection) -> list[str]:
-        """Analyze learned rules, mistakes, and failed exams locally to produce <=3 evolution ideas."""
+        """Analyze learned rules, mistakes, and failed tasks locally to produce <=3 practical ideas."""
         ideas: list[str] = []
 
         mistake_rows = await (
             await db.execute(
                 """
-                SELECT category, COUNT(*) AS cnt
+                SELECT category, insight
                 FROM lessons
-                WHERE source = 'mistake'
-                GROUP BY category
-                ORDER BY cnt DESC
-                LIMIT 2
+                WHERE source IN ('mistake', 'user_correction')
+                ORDER BY id DESC
+                LIMIT 3
                 """
             )
         ).fetchall()
         for r in mistake_rows:
+            if len(ideas) >= 2:
+                break
             cat = r["category"] or "Общее"
-            cnt = int(r["cnt"])
-            ideas.append(
-                f"{cat}: зафиксировано {cnt} ошибок проверки — усилить автопроверку цифр и ссылок перед сдачей."
-            )
+            ins = (r["insight"] or "").strip()[:60]
+            ideas.append(f"Исправить ({cat}): {ins}")
 
         fail_rows = await (
             await db.execute(
-                "SELECT checklist_json FROM academy_sessions WHERE status = 'failed' ORDER BY id DESC LIMIT 10"
+                "SELECT title FROM tasks WHERE verdict = 'fail' ORDER BY id DESC LIMIT 2"
             )
         ).fetchall()
-        fail_counts: dict[str, int] = {}
         for fr in fail_rows:
-            try:
-                cl = json.loads(fr["checklist_json"] or "[]")
-            except Exception:
-                cl = []
-            first_bad = next((it.get("label") for it in cl if isinstance(it, dict) and not it.get("ok")), None)
-            if first_bad:
-                fail_counts[first_bad] = fail_counts.get(first_bad, 0) + 1
-        if fail_counts:
-            top_item, top_cnt = max(fail_counts.items(), key=lambda x: x[1])
-            ideas.append(
-                f"Академия: {top_cnt} незачётов по пункту «{top_item}» — добавить подсказку в эталонах и промптах."
-            )
-
-        corr_rows = await (
-            await db.execute(
-                "SELECT category, insight FROM lessons WHERE source = 'user_correction' ORDER BY id DESC LIMIT 2"
-            )
-        ).fetchall()
-        for cr in corr_rows:
             if len(ideas) >= 3:
                 break
-            ideas.append(
-                f"Правка руководителя ({cr['category'] or 'Город'}): «{cr['insight'][:110]}» — закрепить в чек-листе."
-            )
+            ideas.append(f"Устранить сбой задачи: «{(fr['title'] or '')[:50]}»")
 
         if not ideas:
-            ideas.append(
-                "Повысить выразительность парижской среды и добавить живые детали на набережной и в Кафе «Нейро»."
-            )
+            ideas.append("Улучшить точность поиска свежих источников и отбор релевантных URL")
+        if len(ideas) < 2:
+            ideas.append("Оптимизировать рендер/последовательность пайплайна и защиту от дублей")
         return ideas[:3]
 
     def _serialize_session(self, row: dict[str, Any], agents_by_id: dict[int, dict[str, Any]]) -> dict[str, Any]:

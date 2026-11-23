@@ -34,6 +34,7 @@ FORBIDDEN_PATHS = {
     "backend/main.py",
     "backend/integrations.py",
     "backend/llm_client.py",
+    "frontend/src/scene/cityevolutions.json",
 }
 
 
@@ -172,39 +173,11 @@ def select_candidate_files(worktree: Path, instruction: str, max_files: int = 3)
         return chosen
 
     defaults = [
-        Path("frontend/src/index.css"),
-        Path("frontend/src/components/TopControlBar.jsx"),
-        Path("frontend/src/components/CityScene.jsx"),
+        Path("backend/web_tools.py"),
+        Path("backend/pipeline.py"),
+        Path("backend/quality.py"),
     ]
     return [d for d in defaults if (worktree / d).exists()][:max_files]
-
-UPGRADE_CATALOG = [
-    {
-        "id": "flowerbeds",
-        "title": "Клумбы с парижскими тюльпанами на Place Centrale",
-        "summary": "В 3D-город добавлены яркие цветники вокруг Эйфелевой башни с минимальной нагрузкой на FPS.",
-    },
-    {
-        "id": "river_boat",
-        "title": "Прогулочный кораблик «Bateau-Mouche» на Сене",
-        "summary": "По Сене запущен плавный речной кораблик, огибающий центральный остров.",
-    },
-    {
-        "id": "park_benches",
-        "title": "Парижские скамейки вдоль бульваров",
-        "summary": "На бульварах и в парках расставлены деревянные скамейки через оптимизированные меши.",
-    },
-    {
-        "id": "art_kiosks",
-        "title": "Лавки букинистов на набережной Сены",
-        "summary": "Вдоль набережной добавлены традиционные зелёные киоски парижских букинистов.",
-    },
-    {
-        "id": "cafe_lanterns",
-        "title": "Архитектурный декор площади Фонтана и Кафе",
-        "summary": "Добавлены декоративные золотые арки и фонарные акценты у Кафе.",
-    },
-]
 
 
 def _resolve_git() -> str | None:
@@ -323,50 +296,36 @@ class EvolutionManager:
         if delete_branch and branch_name and self.git_bin:
             self._run_sync([self.git_bin, "branch", "-D", branch_name], PROJECT_ROOT)
 
-    def _apply_developer_upgrade(
-        self, worktree: Path, chosen_id: str | None = None, note: str = ""
-    ) -> tuple[str, str]:
-        """Developer agent writes the next city visual upgrade + code-audit note inside the worktree."""
-        evo_json_path = worktree / EVOLUTIONS_JSON_REL
-        evo_json_path.parent.mkdir(parents=True, exist_ok=True)
-        if evo_json_path.exists():
-            try:
-                data = json.loads(evo_json_path.read_text(encoding="utf-8"))
-            except Exception:
-                data = {"version": 1, "upgrades": []}
-        else:
-            data = {"version": 1, "upgrades": []}
+    async def _collect_practical_issues(self, db: aiosqlite.Connection) -> str:
+        """Gather real agent mistakes, user corrections, and failed tasks from city.db."""
+        parts: list[str] = []
+        l_rows = await (
+            await db.execute(
+                """
+                SELECT category, source, insight
+                FROM lessons
+                WHERE source IN ('mistake', 'user_correction')
+                ORDER BY id DESC LIMIT 6
+                """
+            )
+        ).fetchall()
+        for r in l_rows:
+            parts.append(f"[{r['source']}/{r['category'] or 'Общее'}] {r['insight']}")
 
-        existing_ids = set(data.get("upgrades", []))
-        chosen = None
-        if chosen_id:
-            chosen = next((u for u in UPGRADE_CATALOG if u["id"] == chosen_id and u["id"] not in existing_ids), None)
-        if chosen is None:
-            chosen = next((u for u in UPGRADE_CATALOG if u["id"] not in existing_ids), None)
+        f_rows = await (
+            await db.execute(
+                """
+                SELECT title, verdict, substr(COALESCE(result, ''), 1, 140) AS excerpt
+                FROM tasks
+                WHERE verdict = 'fail'
+                ORDER BY id DESC LIMIT 5
+                """
+            )
+        ).fetchall()
+        for r in f_rows:
+            parts.append(f"[failed task] {r['title']}: {r['excerpt']}")
 
-        if chosen:
-            data.setdefault("upgrades", []).append(chosen["id"])
-            data["version"] = int(data.get("version", 1)) + 1
-            data["last_updated"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-            evo_json_path.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-            title = chosen["title"]
-            summary = note.strip() or chosen["summary"]
-        else:
-            audit = analyze_project_code(root=worktree)
-            title = f"Профилактический аудит архитектуры #{int(data.get('version', 1))}"
-            summary = note.strip() or f"Синхронизирован отчёт качества кода: {audit['summary']}"
-            data["version"] = int(data.get("version", 1)) + 1
-            data["last_updated"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-            evo_json_path.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-
-        audit = analyze_project_code(root=worktree)
-        notes_path = worktree / NOTES_MD_REL
-        stamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-        prev_notes = notes_path.read_text(encoding="utf-8") if notes_path.exists() else "# Журнал эволюции AI City\n\n"
-        note_line = f" — {note.strip()}" if note.strip() else ""
-        new_entry = f"- **{stamp}** — {title} ({audit['summary']}){note_line}\n"
-        notes_path.write_text(prev_notes + new_entry, encoding="utf-8")
-        return title, summary
+        return "\n".join(parts) or "Явных ошибок в БД нет — проверь качество поиска, чек-листов и оптимизацию кода."
 
     def _run_build_and_test_gate(self, worktree: Path) -> tuple[bool, str]:
         """Run frontend Vite production build and backend Python compile checks inside worktree."""
@@ -600,9 +559,9 @@ class EvolutionManager:
             llm_verdict = await llm_complete_fn(
                 "mayor",
                 (
-                    "Ты Главный ИИ-Мэр AI City. Проверь git diff на безопасность, отсутствие утечки секретов и поломки UI/API. "
-                    "Если есть опасная ошибка — начни ответ ровно со слова REJECT и укажи причину. "
-                    "Иначе дай краткий вердикт одобрения (1-2 предложения) на русском."
+                    "Ты Главный ИИ-Мэр AI City. Проверь git diff на безопасность, утечку секретов и поломки UI/API. "
+                    "Если есть опасная ошибка — начни ответ с REJECT и кратко укажи причину. "
+                    "Иначе дай вердикт в 1 короткое предложение (до 110 символов) на русском."
                 ),
                 (
                     f"Ветка: {branch_name}\nЗадача: {title}\nФайлы: {', '.join(changed_files)}\n"
@@ -616,7 +575,7 @@ class EvolutionManager:
                 branch_name,
                 title,
                 dev_summary,
-                llm_verdict.strip()[:600],
+                llm_verdict.strip()[:300],
                 diff_excerpt,
                 prev_commit,
                 trigger_type,
@@ -624,8 +583,7 @@ class EvolutionManager:
             )
 
         mayor_verdict = llm_verdict or (
-            f"Проверил git diff ({len(changed_files)} файл.: {', '.join(changed_files)}). "
-            f"{build_msg} {security_summary}. Ветка одобрена и влита; точка отката {prev_commit[:7]} сохранена."
+            f"Одобрено ({len(changed_files)} файл.). Сборка и Страж-06: OK."
         )
 
         await asyncio.to_thread(self._cleanup_worktree, branch_name, False)
@@ -751,48 +709,95 @@ class EvolutionManager:
                 }
 
             try:
-                evo_json_path = WORKTREE_DIR / EVOLUTIONS_JSON_REL
-                existing_ids: set[str] = set()
-                if evo_json_path.exists():
-                    try:
-                        existing_ids = set(json.loads(evo_json_path.read_text(encoding="utf-8")).get("upgrades", []))
-                    except Exception:
-                        existing_ids = set()
-                available = [u for u in UPGRADE_CATALOG if u["id"] not in existing_ids]
+                if llm_complete_fn is None:
+                    await asyncio.to_thread(self._cleanup_worktree, branch_name, True)
+                    return {
+                        "status": "skipped_no_changes",
+                        "message": "Нет практических правок кода для применения.",
+                    }
 
-                chosen_id: str | None = available[0]["id"] if available else None
-                worker_note = ""
                 ideas_list = list(ideas or [])
+                issues_txt = await self._collect_practical_issues(db)
+                wt_audit = await asyncio.to_thread(analyze_project_code, WORKTREE_DIR)
+                query_hint = f"{' '.join(ideas_list)} {issues_txt} поиск качество код оптимизация"
+                candidate_pool = await asyncio.to_thread(select_candidate_files, WORKTREE_DIR, query_hint, 6)
+                pool_by_posix = {p.as_posix(): p for p in candidate_pool}
 
-                if llm_complete_fn is not None and available:
-                    avail_txt = "\n".join(f"- {u['id']}: {u['title']} — {u['summary']}" for u in available)
-                    ideas_txt = "\n".join(f"- {it}" for it in ideas_list) or "- Улучшить детализацию города."
-                    mayor_raw = await llm_complete_fn(
-                        "mayor",
-                        (
-                            "Ты Главный ИИ-Мэр AI City Paris. На основе идей Прометея-11 выбери одно обновление из каталога.\n"
-                            'Ответь строго JSON без markdown: {"upgrade_id": "id из каталога", "reason": "зачем это городу"}'
-                        ),
-                        f"Идеи Прометея-11:\n{ideas_txt}\n\nДоступные улучшения:\n{avail_txt}",
-                    )
-                    mayor_parsed = extract_json_object(mayor_raw)
-                    cand_id = str((mayor_parsed or {}).get("upgrade_id") or "").strip()
-                    if any(u["id"] == cand_id for u in available):
-                        chosen_id = cand_id
-                    chosen_obj = next((u for u in available if u["id"] == chosen_id), available[0])
-                    reason_txt = str((mayor_parsed or {}).get("reason") or "").strip()
+                def _headers_sync() -> str:
+                    chunks = []
+                    for rel in candidate_pool:
+                        fp = WORKTREE_DIR / rel
+                        if not fp.is_file():
+                            continue
+                        head = fp.read_text(encoding="utf-8", errors="replace")[:360]
+                        chunks.append(f"=== {rel.as_posix()} ===\n{head}")
+                    return "\n\n".join(chunks)
 
-                    worker_raw = await llm_complete_fn(
-                        "worker",
-                        "Ты разработчик AI City Paris. Напиши краткую заметку для evolution_notes.md (2-3 предложения на русском, без markdown-списков).",
-                        f"Выбранное улучшение: {chosen_obj['title']} ({chosen_obj['summary']}).\nПричина Мэра: {reason_txt}\nИдеи Прометея-11: {'; '.join(ideas_list)}",
-                    )
-                    if worker_raw:
-                        worker_note = worker_raw.strip().replace("\n", " ")[:260]
-
-                title, dev_summary = await asyncio.to_thread(
-                    self._apply_developer_upgrade, WORKTREE_DIR, chosen_id, worker_note
+                headers_ctx = await asyncio.to_thread(_headers_sync)
+                ideas_txt = "\n".join(f"- {it}" for it in ideas_list) or "- Оптимизировать поиск и устранить ошибки."
+                plan_sys = (
+                    "Ты Главный ИИ-Мэр AI City Paris. На основе реальных ошибок из city.db и идей Прометея-11 "
+                    "выбери ОДНУ практическую инженерную задачу (исправить баг/ошибку агента, улучшить поиск/качество ответов или оптимизировать код). "
+                    "ЗАПРЕЩЕНО предлагать декорации, JSON-флаги, косметические украшательства или изменение cityEvolutions.json.\n"
+                    'Верни ТОЛЬКО валидный JSON: {"title": "краткое название фикса", "plan": ["шаг 1"], "files": ["относительный/путь"]}'
                 )
+                plan_user = (
+                    f"Идеи Прометея-11:\n{ideas_txt}\n\n"
+                    f"Проблемы из city.db:\n{issues_txt}\n\n"
+                    f"Аудит проекта: {wt_audit.get('summary', '')}\n\n"
+                    f"Доступные файлы:\n{headers_ctx}"
+                )
+                plan_raw = await llm_complete_fn("mayor", plan_sys, plan_user)
+                plan_parsed = extract_json_object(plan_raw) or {}
+
+                chosen_rel: list[Path] = []
+                if isinstance(plan_parsed.get("files"), list):
+                    for raw_f in plan_parsed["files"]:
+                        norm_f = str(raw_f).replace("\\", "/").strip().lstrip("./")
+                        if norm_f in pool_by_posix and not _is_path_forbidden(norm_f):
+                            chosen_rel.append(pool_by_posix[norm_f])
+                        if len(chosen_rel) >= 3:
+                            break
+                if not chosen_rel:
+                    chosen_rel = candidate_pool[:3]
+
+                files_context = await asyncio.to_thread(self._build_files_context, WORKTREE_DIR, chosen_rel, 10500)
+                plan_lines = plan_parsed.get("plan") if isinstance(plan_parsed.get("plan"), list) else []
+
+                worker_sys = (
+                    "Ты Senior-разработчик AI City Paris. Внеси минимальные точные ПРАКТИЧЕСКИЕ правки кода "
+                    "(фикс ошибок, улучшение поиска/чек-листов или оптимизация), не добавляя декораций и не трогая JSON-декор.\n"
+                    "Верни ТОЛЬКО валидный JSON:\n"
+                    '{"title": "краткий заголовок", "summary": "что исправлено (1 короткая строка)", '
+                    '"edits": [{"file": "относительный/путь", "target": "точный фрагмент", "replacement": "новый фрагмент"}]}'
+                )
+                worker_user = (
+                    f"Задача Мэра: {plan_parsed.get('title') or ideas_list[0] if ideas_list else 'Оптимизация'}\n"
+                    f"План: {json.dumps(plan_lines, ensure_ascii=False)}\n"
+                    f"Проблемы city.db:\n{issues_txt}\n\n"
+                    f"Файлы:\n{files_context}"
+                )
+                worker_raw = await llm_complete_fn("worker", worker_sys, worker_user)
+                parsed = extract_json_object(worker_raw)
+                if not parsed or not isinstance(parsed.get("edits"), list) or not parsed["edits"]:
+                    await asyncio.to_thread(self._cleanup_worktree, branch_name, True)
+                    return {
+                        "status": "skipped_no_changes",
+                        "message": "Нет практических правок кода для применения.",
+                    }
+
+                applied_files, forbidden_err = await asyncio.to_thread(
+                    self._apply_targeted_edits_sync, WORKTREE_DIR, parsed["edits"]
+                )
+                if forbidden_err or not applied_files:
+                    await asyncio.to_thread(self._cleanup_worktree, branch_name, True)
+                    return {
+                        "status": "skipped_no_changes",
+                        "message": forbidden_err or "Нет практических правок кода для применения.",
+                    }
+
+                title = str(parsed.get("title") or plan_parsed.get("title") or "Практическая оптимизация")[:100]
+                dev_summary = str(parsed.get("summary") or f"Обновлены: {', '.join(applied_files)}")[:160]
                 return await self._finalize_worktree_branch(
                     db=db,
                     branch_name=branch_name,

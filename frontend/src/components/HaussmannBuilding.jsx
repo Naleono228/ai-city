@@ -7,6 +7,7 @@ import {
   SHARED_MATERIALS,
   getAwningMaterial,
   getMonitorMaterial,
+  getRugMaterial,
 } from "../scene/sharedAssets";
 import AcademyStands from "./AcademyStands";
 import CafeTerrace from "./CafeTerrace";
@@ -19,6 +20,11 @@ function InstancedDesks({ stations = [], monitorMat, scale = 1 }) {
   const screenRef = useRef();
   const seatRef = useRef();
   const backRef = useRef();
+  const kbdRef = useRef();
+  const cupRef = useRef();
+  const lampBaseRef = useRef();
+  const lampStemRef = useRef();
+  const lampShadeRef = useRef();
   const count = stations.length;
 
   useLayoutEffect(() => {
@@ -58,13 +64,33 @@ function InstancedDesks({ stations = [], monitorMat, scale = 1 }) {
       out.copy(root).multiply(local);
       screenRef.current?.setMatrixAt(i, out);
 
-      local.compose(pos.set(0, 0.44, 0.56), idQuat, unitScl);
+      local.compose(pos.set(0, 0.44, 0.92), idQuat, unitScl);
       out.copy(root).multiply(local);
       seatRef.current?.setMatrixAt(i, out);
 
-      local.compose(pos.set(0, 0.7, 0.78), idQuat, unitScl);
+      local.compose(pos.set(0, 0.7, 1.14), idQuat, unitScl);
       out.copy(root).multiply(local);
       backRef.current?.setMatrixAt(i, out);
+
+      local.compose(pos.set(0, 0.77, 0.12), idQuat, unitScl);
+      out.copy(root).multiply(local);
+      kbdRef.current?.setMatrixAt(i, out);
+
+      local.compose(pos.set(0.58, 0.80, 0.10), idQuat, unitScl);
+      out.copy(root).multiply(local);
+      cupRef.current?.setMatrixAt(i, out);
+
+      local.compose(pos.set(-0.62, 0.77, -0.18), idQuat, unitScl);
+      out.copy(root).multiply(local);
+      lampBaseRef.current?.setMatrixAt(i, out);
+
+      local.compose(pos.set(-0.62, 0.91, -0.18), idQuat, unitScl);
+      out.copy(root).multiply(local);
+      lampStemRef.current?.setMatrixAt(i, out);
+
+      local.compose(pos.set(-0.62, 1.04, -0.14), idQuat, unitScl);
+      out.copy(root).multiply(local);
+      lampShadeRef.current?.setMatrixAt(i, out);
 
       legOffsets.forEach(([lx, ly, lz], lIdx) => {
         local.compose(pos.set(lx, ly, lz), idQuat, unitScl);
@@ -80,6 +106,11 @@ function InstancedDesks({ stations = [], monitorMat, scale = 1 }) {
       screenRef.current,
       seatRef.current,
       backRef.current,
+      kbdRef.current,
+      cupRef.current,
+      lampBaseRef.current,
+      lampStemRef.current,
+      lampShadeRef.current,
     ].forEach((m) => {
       if (m) m.instanceMatrix.needsUpdate = true;
     });
@@ -95,6 +126,11 @@ function InstancedDesks({ stations = [], monitorMat, scale = 1 }) {
       <instancedMesh ref={screenRef} args={[SHARED_GEOMETRIES.monitorScreen, monitorMat, count]} />
       <instancedMesh ref={seatRef} args={[SHARED_GEOMETRIES.chairSeat, SHARED_MATERIALS.chairSeat, count]} />
       <instancedMesh ref={backRef} args={[SHARED_GEOMETRIES.chairBack, SHARED_MATERIALS.chairSeat, count]} />
+      <instancedMesh ref={kbdRef} args={[SHARED_GEOMETRIES.keyboard, SHARED_MATERIALS.keyboardDark, count]} />
+      <instancedMesh ref={cupRef} args={[SHARED_GEOMETRIES.coffeeCup, SHARED_MATERIALS.coffeeCeramic, count]} />
+      <instancedMesh ref={lampBaseRef} args={[SHARED_GEOMETRIES.lampBase, SHARED_MATERIALS.brassMetal, count]} />
+      <instancedMesh ref={lampStemRef} args={[SHARED_GEOMETRIES.lampStem, SHARED_MATERIALS.metalFrame, count]} />
+      <instancedMesh ref={lampShadeRef} args={[SHARED_GEOMETRIES.lampShade, SHARED_MATERIALS.lampShadeGlow, count]} />
     </group>
   );
 }
@@ -126,11 +162,11 @@ function InstancedCafeTables({ stations = [] }) {
       cupRef.current?.setMatrixAt(i, dummy.matrix);
 
       dummy.scale.set(0.8, 1, 0.8);
-      dummy.position.set(s.dx - 0.75, 0.52, s.dz);
+      dummy.position.set(s.dx - 0.92, 0.52, s.dz);
       dummy.updateMatrix();
       chairRef.current?.setMatrixAt(i * 2, dummy.matrix);
 
-      dummy.position.set(s.dx + 0.75, 0.52, s.dz);
+      dummy.position.set(s.dx + 0.92, 0.52, s.dz);
       dummy.updateMatrix();
       chairRef.current?.setMatrixAt(i * 2 + 1, dummy.matrix);
     });
@@ -212,14 +248,133 @@ function InstancedWindows({ windowCols = [], depth, doorSign }) {
   );
 }
 
+function InstancedCornerPlants({ width, depth }) {
+  const potRef = useRef();
+  const foliageRef = useRef();
+
+  const corners = useMemo(() => {
+    const cx = width / 2 - 0.85;
+    const cz = depth / 2 - 0.85;
+    return [
+      [-cx, -cz],
+      [cx, -cz],
+      [-cx, cz],
+      [cx, cz],
+    ];
+  }, [width, depth]);
+
+  useLayoutEffect(() => {
+    const dummy = new THREE.Object3D();
+    corners.forEach(([px, pz], i) => {
+      dummy.rotation.set(0, 0, 0);
+      dummy.scale.set(1, 1, 1);
+
+      dummy.position.set(px, 0.40, pz);
+      dummy.updateMatrix();
+      potRef.current?.setMatrixAt(i, dummy.matrix);
+
+      dummy.position.set(px, 0.82, pz);
+      dummy.updateMatrix();
+      foliageRef.current?.setMatrixAt(i, dummy.matrix);
+    });
+    if (potRef.current) potRef.current.instanceMatrix.needsUpdate = true;
+    if (foliageRef.current) foliageRef.current.instanceMatrix.needsUpdate = true;
+  }, [corners]);
+
+  return (
+    <group>
+      <instancedMesh ref={potRef} args={[SHARED_GEOMETRIES.planterPot, SHARED_MATERIALS.terracottaPot, 4]} />
+      <instancedMesh ref={foliageRef} args={[SHARED_GEOMETRIES.plantFoliage, SHARED_MATERIALS.indoorPlant, 4]} />
+    </group>
+  );
+}
+
+const RACK_X = [-2.6, 0, 2.6];
+const LED_COLORS = ["#22c55e", "#38bdf8", "#f59e0b"];
+
+function DevServerRacks({ backZ, doorSign }) {
+  const rackRef = useRef();
+  const ledRef = useRef();
+  const ledDummy = useMemo(() => new THREE.Object3D(), []);
+  const ledMeta = useMemo(() => {
+    const arr = [];
+    RACK_X.forEach((rx, rIdx) => {
+      for (let row = 0; row < 3; row += 1) {
+        for (let col = 0; col < 2; col += 1) {
+          arr.push({
+            x: rx + (col === 0 ? -0.2 : 0.2),
+            y: 0.72 + row * 0.42,
+            z: backZ + doorSign * 0.34,
+            phase: rIdx * 1.9 + row * 1.3 + col * 2.4,
+            rate: 3.2 + ((rIdx + row + col) % 3) * 1.4,
+            color: LED_COLORS[(rIdx + row + col) % LED_COLORS.length],
+          });
+        }
+      }
+    });
+    return arr;
+  }, [backZ, doorSign]);
+
+  useLayoutEffect(() => {
+    const dummy = new THREE.Object3D();
+    RACK_X.forEach((rx, i) => {
+      dummy.position.set(rx, 1.10, backZ);
+      dummy.rotation.set(0, 0, 0);
+      dummy.scale.set(1, 1, 1);
+      dummy.updateMatrix();
+      rackRef.current?.setMatrixAt(i, dummy.matrix);
+    });
+    if (rackRef.current) rackRef.current.instanceMatrix.needsUpdate = true;
+
+    const c = new THREE.Color();
+    ledMeta.forEach((led, i) => {
+      dummy.position.set(led.x, led.y, led.z);
+      dummy.scale.set(1, 1, 1);
+      dummy.updateMatrix();
+      ledRef.current?.setMatrixAt(i, dummy.matrix);
+      ledRef.current?.setColorAt(i, c.set(led.color));
+    });
+    if (ledRef.current) {
+      ledRef.current.instanceMatrix.needsUpdate = true;
+      if (ledRef.current.instanceColor) ledRef.current.instanceColor.needsUpdate = true;
+    }
+  }, [backZ, ledMeta]);
+
+  useFrame((state) => {
+    if (!ledRef.current) return;
+    const t = state.clock.elapsedTime;
+    for (let i = 0; i < ledMeta.length; i += 1) {
+      const led = ledMeta[i];
+      const on = Math.sin(t * led.rate + led.phase) > -0.15;
+      ledDummy.position.set(led.x, led.y, led.z);
+      ledDummy.scale.set(on ? 1 : 0.2, on ? 1 : 0.2, 1);
+      ledDummy.updateMatrix();
+      ledRef.current.setMatrixAt(i, ledDummy.matrix);
+    }
+    ledRef.current.instanceMatrix.needsUpdate = true;
+  });
+
+  return (
+    <group>
+      <instancedMesh ref={rackRef} args={[SHARED_GEOMETRIES.serverRack, SHARED_MATERIALS.darkServer, 3]} />
+      <instancedMesh ref={ledRef} args={[SHARED_GEOMETRIES.serverLed, SHARED_MATERIALS.ledWhite, 18]} />
+    </group>
+  );
+}
+
 function DepartmentInterior({ name, color, doorSign, academy }) {
   const monitorMat = useMemo(() => getMonitorMaterial(color), [color]);
+  const rugMat = useMemo(() => getRugMaterial(color), [color]);
   const meta = PARIS_BUILDINGS[name] || PARIS_BUILDINGS["Академия"];
   const backZ = -doorSign * (meta.depth / 2 - 0.72);
 
   if (name === "Кафе") {
     return (
       <group>
+        <mesh position={[0, 0.19, -0.4]} rotation={[-Math.PI / 2, 0, 0]} material={rugMat} receiveShadow>
+          <planeGeometry args={[meta.width - 2.6, 6.2]} />
+        </mesh>
+        <InstancedCornerPlants width={meta.width} depth={meta.depth} />
         <mesh position={[0, 0.58, backZ + doorSign * 0.45]}>
           <boxGeometry args={[6.4, 1.05, 0.95]} />
           <meshStandardMaterial color="#784b2a" roughness={0.65} />
@@ -239,6 +394,10 @@ function DepartmentInterior({ name, color, doorSign, academy }) {
   if (name === "Академия") {
     return (
       <group>
+        <mesh position={[0, 0.19, 2.8]} rotation={[-Math.PI / 2, 0, 0]} material={rugMat} receiveShadow>
+          <planeGeometry args={[meta.width - 2.6, 2.8]} />
+        </mesh>
+        <InstancedCornerPlants width={meta.width} depth={meta.depth} />
         <AcademyStands academy={academy} color={color} />
         <InstancedDesks stations={meta.stations.slice(1)} monitorMat={monitorMat} scale={0.8} />
       </group>
@@ -247,6 +406,10 @@ function DepartmentInterior({ name, color, doorSign, academy }) {
 
   return (
     <group>
+      <mesh position={[0, 0.19, -0.3]} rotation={[-Math.PI / 2, 0, 0]} material={rugMat} receiveShadow>
+        <planeGeometry args={[meta.width - 2.2, meta.depth - 3.0]} />
+      </mesh>
+      <InstancedCornerPlants width={meta.width} depth={meta.depth} />
       {name === "Аналитика" && (
         <mesh position={[0, 0.92, backZ]} material={monitorMat}>
           <boxGeometry args={[6.4, 1.05, 0.18]} />
@@ -257,20 +420,7 @@ function DepartmentInterior({ name, color, doorSign, academy }) {
           <boxGeometry args={[6.0, 1.05, 0.18]} />
         </mesh>
       )}
-      {name === "Разработка" && (
-        <group position={[0, 0.65, backZ]}>
-          {[-2.4, 0, 2.4].map((rx, idx) => (
-            <group key={idx} position={[rx, 0, 0]}>
-              <mesh material={SHARED_MATERIALS.darkServer}>
-                <boxGeometry args={[1.2, 1.15, 0.6]} />
-              </mesh>
-              <mesh position={[0, 0.15, doorSign * 0.32]} material={monitorMat}>
-                <boxGeometry args={[0.9, 0.12, 0.04]} />
-              </mesh>
-            </group>
-          ))}
-        </group>
-      )}
+      {name === "Разработка" && <DevServerRacks backZ={backZ} doorSign={doorSign} />}
       <InstancedDesks stations={meta.stations} monitorMat={monitorMat} />
     </group>
   );

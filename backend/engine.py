@@ -884,19 +884,12 @@ class AICityEngine:
                         )
 
     async def _publish_mayor_report(self, report: dict[str, Any], label: str) -> None:
-        """Persist Mayor evolution or /fix report into 3D Messenger and notify Telegram admin."""
+        """Persist compact Mayor evolution or /fix report into 3D Messenger and notify Telegram admin."""
         if report.get("status") not in ("merged", "rejected_build", "rejected_mayor", "auto_rolled_back"):
             return
-        rollback_note = (
-            f"Можно откатить к коммиту {report.get('prev_commit')}."
-            if report.get("can_rollback")
-            else "Ветка отклонена / откат уже применён."
-        )
-        sec_note = f" {report.get('security')}." if report.get("security") else ""
-        msg_text = (
-            f"{label} «{report['title']}» ({report['status']}): "
-            f"{report.get('summary', '')} {report.get('mayor_verdict', '')}{sec_note} {rollback_note}"
-        ).strip()
+        verdict = (report.get("mayor_verdict") or report.get("summary") or "").strip().replace("\n", " ")[:110]
+        rollback_note = f" Откат: {report.get('prev_commit')}." if report.get("can_rollback") else ""
+        msg_text = f"{label} «{report['title']}» [{report['status']}]: {verdict}.{rollback_note}".replace("..", ".")
         async with get_db() as db:
             await self._post_message(
                 db,
@@ -927,9 +920,8 @@ class AICityEngine:
                 )
             ).fetchone()
             prom_id = int(prom_row["id"]) if prom_row else None
-            ideas_msg = "Идеи для Эволюции Мэра: " + " ".join(
-                f"{idx + 1}) {idea}" for idx, idea in enumerate(ideas)
-            )
+            ideas_short = "; ".join(it[:65] for it in ideas[:2])
+            ideas_msg = f"Фокус эволюции: {ideas_short}"
             await self._post_message(
                 db,
                 "#академия",
