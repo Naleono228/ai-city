@@ -1,8 +1,12 @@
-"""Three-tier LLM client (Chat / Task / Code Fix) supporting OpenAI-compatible API and local agy CLI."""
+"""Three-tier LLM client (Chat / Mayor / Worker) with a global priority queue."""
 
 from __future__ import annotations
 
 import asyncio
+from datetime import date
+import heapq
+import inspect
+import itertools
 import json
 import logging
 import os
@@ -11,7 +15,7 @@ import re
 import shutil
 import subprocess
 import tempfile
-from typing import Any
+from typing import Any, Callable
 
 import httpx
 
@@ -21,8 +25,8 @@ MAX_AGY_PROMPT_CHARS = 15500
 
 _TIER_TIMEOUTS: dict[str, int] = {
     "chat": 45,
-    "task": 90,
-    "code_fix": 120,
+    "mayor": 120,
+    "worker": 120,
 }
 
 _NO_TOOLS_HEADER = (
@@ -85,27 +89,103 @@ def extract_json_object(text: str | None) -> dict[str, Any] | None:
     return None
 
 
+class PriorityLLMQueue:
+    """Bounded concurrency semaphore that dispatches waiting callers in priority order."""
+
+    def __init__(self, limit: int) -> None:
+        self.limit = max(1, int(limit))
+        self.in_flight = 0
+        self._heap: list[tuple[int, int, asyncio.Future[bool]]] = []
+        self._seq = itertools.count()
+
+    @property
+    def waiting(self) -> int:
+        return sum(1 for *_, fut in self._heap if not fut.done())
+
+    async def acquire(self, prio: int) -> None:
+        if self.in_flight < self.limit and self.waiting == 0:
+            self.in_flight += 1
+            return
+        fut: asyncio.Future[bool] = asyncio.get_running_loop().create_future()
+        heapq.heappush(self._heap, (prio, next(self._seq), fut))
+        try:
+            await fut
+        except asyncio.CancelledError:
+            if fut.done() and not fut.cancelled():
+                self.release()
+            raise
+
+    def release(self) -> None:
+        while self._heap:
+            _, _, fut = heapq.heappop(self._heap)
+            if not fut.done():
+                fut.set_result(True)
+                return
+        self.in_flight = max(0, self.in_flight - 1)
+
+
 class TieredLLMClient:
-    """Routes chat, quarter task execution, and code-fix/evolution review to distinct models."""
+    """Routes chat/router, Mayor planning/review, and agent worker calls through a priority queue."""
 
     def __init__(self) -> None:
         self.provider_pref: str = (os.getenv("LLM_PROVIDER", "auto").strip().lower() or "auto")
         self.chat_model: str = (
             os.getenv("CHAT_MODEL", "gemini-4-hydrogen-low").strip() or "gemini-4-hydrogen-low"
         )
-        self.task_model: str = (
-            os.getenv("TASK_MODEL", "gemini-4-neon-xhigh").strip() or "gemini-4-neon-xhigh"
+        self.mayor_model: str = (
+            os.getenv("MAYOR_MODEL", "").strip()
+            or os.getenv("TASK_MODEL", "").strip()
+            or "gemini-4-neon-xhigh"
         )
-        self.code_fix_model: str = (
-            os.getenv("CODE_FIX_MODEL", "gemini-4-hydrogen-high").strip() or "gemini-4-hydrogen-high"
+        self.worker_model: str = (
+            os.getenv("WORKER_MODEL", "").strip()
+            or os.getenv("CODE_FIX_MODEL", "").strip()
+            or "gemini-4-hydrogen-high"
         )
+        # Legacy attribute aliases
+        self.task_model: str = self.mayor_model
+        self.code_fix_model: str = self.worker_model
+
         self.openai_api_key: str = os.getenv("OPENAI_API_KEY", "").strip()
         self.openai_base_url: str = (
             os.getenv("OPENAI_BASE_URL", "https://api.openai.com/v1").strip().rstrip("/")
             or "https://api.openai.com/v1"
         )
         self.agy_bin: str | None = _resolve_agy_bin()
-        self._agy_semaphore = asyncio.Semaphore(2)
+
+        try:
+            raw_limit = int(os.getenv("LLM_MAX_CONCURRENT", "2"))
+        except ValueError:
+            raw_limit = 2
+        self.max_concurrent: int = max(1, min(3, raw_limit))
+        self._queue: PriorityLLMQueue | None = None
+
+        self._calls_date: str = date.today().isoformat()
+        self._calls_today: dict[str, int] = {"chat": 0, "mayor": 0, "worker": 0}
+
+    def _get_queue(self) -> PriorityLLMQueue:
+        if self._queue is None:
+            self._queue = PriorityLLMQueue(self.max_concurrent)
+        return self._queue
+
+    def _reset_daily_stats_if_needed(self) -> None:
+        today = date.today().isoformat()
+        if today != self._calls_date:
+            self._calls_date = today
+            self._calls_today = {"chat": 0, "mayor": 0, "worker": 0}
+
+    def _record_call(self, resolved_tier: str) -> None:
+        self._reset_daily_stats_if_needed()
+        self._calls_today[resolved_tier] = self._calls_today.get(resolved_tier, 0) + 1
+
+    @staticmethod
+    def resolve_tier(tier: str) -> str:
+        t = (tier or "").strip().lower()
+        if t == "chat":
+            return "chat"
+        if t == "mayor":
+            return "mayor"
+        return "worker"
 
     @property
     def active_provider(self) -> str:
@@ -119,20 +199,33 @@ class TieredLLMClient:
         return "none"
 
     def model_for_tier(self, tier: str) -> str:
-        if tier == "chat":
+        resolved = self.resolve_tier(tier)
+        if resolved == "chat":
             return self.chat_model
-        if tier == "code_fix":
-            return self.code_fix_model
-        return self.task_model
+        if resolved == "mayor":
+            return self.mayor_model
+        return self.worker_model
 
     def get_status(self) -> dict[str, Any]:
+        self._reset_daily_stats_if_needed()
+        q = self._queue
+        calls = dict(self._calls_today)
         return {
             "provider": self.active_provider,
             "chat_model": self.chat_model,
-            "task_model": self.task_model,
-            "code_fix_model": self.code_fix_model,
+            "mayor_model": self.mayor_model,
+            "worker_model": self.worker_model,
+            "task_model": self.mayor_model,
+            "code_fix_model": self.worker_model,
             "agy_available": bool(self.agy_bin or _resolve_agy_bin()),
             "openai_configured": bool(self.openai_api_key),
+            "queue": {
+                "max_concurrent": self.max_concurrent,
+                "in_flight": q.in_flight if q else 0,
+                "waiting": q.waiting if q else 0,
+                "calls_today": calls,
+                "total_today": sum(calls.values()),
+            },
         }
 
     async def complete(
@@ -142,26 +235,48 @@ class TieredLLMClient:
         user_prompt: str,
         max_tokens: int = 450,
         temperature: float = 0.35,
+        priority: int | None = None,
+        on_start: Callable[[], Any] | None = None,
     ) -> str | None:
         provider = self.active_provider
         if provider == "none":
             return None
 
-        model_id = self.model_for_tier(tier)
-        if provider == "openai":
-            return await self._complete_openai(
+        resolved = self.resolve_tier(tier)
+        prio = priority if priority is not None else (0 if resolved == "chat" else 1)
+        queue = self._get_queue()
+
+        await queue.acquire(prio)
+        try:
+            self._record_call(resolved)
+            if on_start is not None:
+                try:
+                    cb_res = on_start()
+                    if inspect.isawaitable(cb_res):
+                        await cb_res
+                except Exception as exc:
+                    logger.debug("on_start callback failed: %s", exc)
+
+            model_id = self.model_for_tier(resolved)
+            timeout_s = _TIER_TIMEOUTS.get(resolved, 90)
+            if provider == "openai":
+                return await self._complete_openai(
+                    model_id=model_id,
+                    system_prompt=system_prompt,
+                    user_prompt=user_prompt,
+                    max_tokens=max_tokens,
+                    temperature=temperature,
+                    timeout_s=timeout_s,
+                )
+            return await self._complete_agy(
+                tier=resolved,
                 model_id=model_id,
                 system_prompt=system_prompt,
                 user_prompt=user_prompt,
-                max_tokens=max_tokens,
-                temperature=temperature,
+                timeout_s=timeout_s,
             )
-        return await self._complete_agy(
-            tier=tier,
-            model_id=model_id,
-            system_prompt=system_prompt,
-            user_prompt=user_prompt,
-        )
+        finally:
+            queue.release()
 
     async def _complete_openai(
         self,
@@ -170,6 +285,7 @@ class TieredLLMClient:
         user_prompt: str,
         max_tokens: int,
         temperature: float,
+        timeout_s: int = 60,
     ) -> str | None:
         url = f"{self.openai_base_url}/chat/completions"
         headers = {
@@ -186,7 +302,7 @@ class TieredLLMClient:
             ],
         }
         try:
-            async with httpx.AsyncClient(timeout=45.0) as client:
+            async with httpx.AsyncClient(timeout=float(timeout_s)) as client:
                 resp = await client.post(url, headers=headers, json=payload)
                 resp.raise_for_status()
                 data = resp.json()
@@ -202,11 +318,11 @@ class TieredLLMClient:
         model_id: str,
         system_prompt: str,
         user_prompt: str,
+        timeout_s: int = 90,
     ) -> str | None:
         if not self.agy_bin:
             return None
 
-        timeout_s = _TIER_TIMEOUTS.get(tier, 75)
         combined = (
             f"{_NO_TOOLS_HEADER}"
             f"[СИСТЕМНАЯ РОЛЬ]\n{system_prompt.strip()}\n\n"
@@ -230,38 +346,37 @@ class TieredLLMClient:
             f"--print={combined}",
         ]
 
-        async with self._agy_semaphore:
-            proc: asyncio.subprocess.Process | None = None
-            try:
-                proc = await asyncio.create_subprocess_exec(
-                    *args,
-                    cwd=str(neutral_cwd),
-                    stdout=asyncio.subprocess.PIPE,
-                    stderr=asyncio.subprocess.PIPE,
-                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-                )
-                stdout_b, stderr_b = await asyncio.wait_for(
-                    proc.communicate(),
-                    timeout=timeout_s + 10,
-                )
-            except asyncio.TimeoutError:
-                logger.warning("agy CLI timed out for tier=%s model=%s", tier, model_id)
-                if proc is not None and proc.returncode is None:
-                    try:
-                        proc.kill()
-                        await proc.communicate()
-                    except Exception:
-                        pass
-                return None
-            except Exception as exc:
-                logger.warning("agy CLI failed for tier=%s model=%s: %s", tier, model_id, exc)
-                if proc is not None and proc.returncode is None:
-                    try:
-                        proc.kill()
-                        await proc.communicate()
-                    except Exception:
-                        pass
-                return None
+        proc: asyncio.subprocess.Process | None = None
+        try:
+            proc = await asyncio.create_subprocess_exec(
+                *args,
+                cwd=str(neutral_cwd),
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.PIPE,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            )
+            stdout_b, stderr_b = await asyncio.wait_for(
+                proc.communicate(),
+                timeout=timeout_s + 10,
+            )
+        except asyncio.TimeoutError:
+            logger.warning("agy CLI timed out for tier=%s model=%s", tier, model_id)
+            if proc is not None and proc.returncode is None:
+                try:
+                    proc.kill()
+                    await proc.communicate()
+                except Exception:
+                    pass
+            return None
+        except Exception as exc:
+            logger.warning("agy CLI failed for tier=%s model=%s: %s", tier, model_id, exc)
+            if proc is not None and proc.returncode is None:
+                try:
+                    proc.kill()
+                    await proc.communicate()
+                except Exception:
+                    pass
+            return None
 
         stdout_text = stdout_b.decode("utf-8", errors="replace").strip()
         stderr_text = stderr_b.decode("utf-8", errors="replace").strip()

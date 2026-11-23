@@ -12,7 +12,7 @@ const CHANNELS = [
 
 /**
  * Right-hand collapsible real-time agent messenger with levels, Chief AI Mayor summaries,
- * clickable web source links, and command/correction input.
+ * clickable web source links, dossier trigger, and command/correction input.
  */
 export default function MessengerPanel({
   isOpen,
@@ -20,6 +20,7 @@ export default function MessengerPanel({
   agents = [],
   onClose,
   onFocusAgent,
+  onOpenDossier,
   onCommandSent,
   onRollbackEvolution,
 }) {
@@ -70,7 +71,7 @@ export default function MessengerPanel({
       <div className="messenger-header">
         <div>
           <h2 className="messenger-title">Мессенджер агентов</h2>
-          <span className="messenger-sub">Нажмите на имя, чтобы найти агента в 3D</span>
+          <span className="messenger-sub">Нажмите на имя — фокус в 3D и досье агента</span>
         </div>
         <button type="button" className="mini-close-btn" onClick={onClose} title="Свернуть">
           ✕
@@ -116,8 +117,11 @@ export default function MessengerPanel({
                           type="button"
                           className="chat-agent-link"
                           style={{ color: msg.building_color || "#2563eb" }}
-                          onClick={() => onFocusAgent?.(msg.agent_id)}
-                          title="Сфокусировать камеру на агенте"
+                          onClick={() => {
+                            onFocusAgent?.(msg.agent_id);
+                            onOpenDossier?.(msg.agent_id);
+                          }}
+                          title="Показать агента в 3D и открыть досье"
                         >
                           {msg.sender_name}
                         </button>

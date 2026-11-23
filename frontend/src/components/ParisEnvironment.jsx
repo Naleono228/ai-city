@@ -1,8 +1,38 @@
-import { useLayoutEffect, useMemo, useRef } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef } from "react";
 import { useFrame } from "@react-three/fiber";
 import * as THREE from "three";
 import cityEvolutions from "../scene/cityEvolutions.json";
-import { SHARED_MATERIALS, seineWaterTexture } from "../scene/sharedAssets";
+import {
+  ATMOSPHERE_STATE,
+  SHARED_MATERIALS,
+  cloudMaterial,
+  seineStreakTexture,
+  seineWaterTexture,
+} from "../scene/sharedAssets";
+
+export const SKY_UNIFORMS = {
+  uLow: { value: new THREE.Color("#f9efdc") },
+  uMid: { value: new THREE.Color("#bce2fb") },
+  uTop: { value: new THREE.Color("#4f9ee8") },
+};
+
+const SEINE_TIME_UNIFORM = { value: 0 };
+
+export const SEINE_WATER_MATERIAL = new THREE.MeshStandardMaterial({
+  map: seineWaterTexture,
+  roughness: 0.18,
+  metalness: 0.2,
+});
+
+SEINE_WATER_MATERIAL.onBeforeCompile = (shader) => {
+  shader.uniforms.uTime = SEINE_TIME_UNIFORM;
+  shader.vertexShader = `uniform float uTime;\n${shader.vertexShader}`.replace(
+    "#include <begin_vertex>",
+    `#include <begin_vertex>
+     transformed.z += sin(position.x * 0.45 + uTime * 1.7) * 0.05
+                    + sin(position.y * 1.6 + position.x * 0.2 + uTime * 2.3) * 0.035;`
+  );
+};
 
 const TREE_SPOTS = [
   [-15, -24], [-18, -28], [-12, -30], [-15, -33], [-19, -22], [-11, -22],
@@ -57,39 +87,98 @@ const CLOUD_GROUPS = [
   { x: 56, y: 44, z: -68, s: 1.4 },
   { x: -46, y: 41, z: -30, s: 1.1 },
   { x: 48, y: 43, z: -34, s: 1.15 },
+  { x: -30, y: 36, z: -20, s: 1.0 },
+  { x: 35, y: 38, z: 10, s: 1.1 },
+  { x: -45, y: 35, z: 30, s: 1.0 },
+  { x: 10, y: 40, z: -40, s: 1.2 },
 ];
 
 function SkyDome() {
-  const skyGeo = useMemo(() => {
-    const geo = new THREE.SphereGeometry(190, 24, 16);
-    const pos = geo.attributes.position;
-    const colors = new Float32Array(pos.count * 3);
-    const low = new THREE.Color("#f9efdc");
-    const mid = new THREE.Color("#bce2fb");
-    const top = new THREE.Color("#4f9ee8");
-    const tmp = new THREE.Color();
+  const skyMat = useMemo(
+    () =>
+      new THREE.ShaderMaterial({
+        uniforms: SKY_UNIFORMS,
+        vertexShader: `
+          varying float vY;
+          void main() {
+            vY = normalize(position).y;
+            gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+          }
+        `,
+        fragmentShader: `
+          uniform vec3 uLow;
+          uniform vec3 uMid;
+          uniform vec3 uTop;
+          varying float vY;
+          void main() {
+            float t = clamp((vY * 190.0 + 15.0) / 170.0, 0.0, 1.0);
+            vec3 col = t < 0.34
+              ? mix(uLow, uMid, t / 0.34)
+              : mix(uMid, uTop, (t - 0.34) / 0.66);
+            gl_FragColor = vec4(col, 1.0);
+            #include <tonemapping_fragment>
+            #include <colorspace_fragment>
+          }
+        `,
+        side: THREE.BackSide,
+        depthWrite: false,
+        fog: false,
+      }),
+    []
+  );
 
-    for (let i = 0; i < pos.count; i += 1) {
-      const y = pos.getY(i);
-      const t = THREE.MathUtils.clamp((y + 15) / 170, 0, 1);
-      if (t < 0.34) {
-        tmp.lerpColors(low, mid, t / 0.34);
-      } else {
-        tmp.lerpColors(mid, top, (t - 0.34) / 0.66);
-      }
-      colors[i * 3] = tmp.r;
-      colors[i * 3 + 1] = tmp.g;
-      colors[i * 3 + 2] = tmp.b;
-    }
-    geo.setAttribute("color", new THREE.BufferAttribute(colors, 3));
-    return geo;
-  }, []);
+  useEffect(() => () => skyMat.dispose(), [skyMat]);
 
   return (
-    <mesh geometry={skyGeo}>
-      <meshBasicMaterial vertexColors side={THREE.BackSide} depthWrite={false} />
+    <mesh material={skyMat}>
+      <sphereGeometry args={[190, 24, 16]} />
     </mesh>
   );
+}
+
+function StarField() {
+  const pointsRef = useRef();
+  const { geo, mat } = useMemo(() => {
+    const count = 400;
+    const positions = new Float32Array(count * 3);
+    for (let i = 0; i < count; i += 1) {
+      const a = ((i * 137.508) % 360) * (Math.PI / 180);
+      const u = 0.14 + (((i * 73 + 19) % 100) / 100) * 0.84;
+      const rHoriz = Math.sqrt(Math.max(0, 1 - u * u));
+      positions[i * 3] = Math.cos(a) * rHoriz * 180;
+      positions[i * 3 + 1] = u * 180;
+      positions[i * 3 + 2] = Math.sin(a) * rHoriz * 180;
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute("position", new THREE.BufferAttribute(positions, 3));
+    const m = new THREE.PointsMaterial({
+      color: "#e6f0ff",
+      size: 1.55,
+      transparent: true,
+      opacity: 0,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      fog: false,
+    });
+    return { geo: g, mat: m };
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      geo.dispose();
+      mat.dispose();
+    };
+  }, [geo, mat]);
+
+  useFrame(() => {
+    const k = ATMOSPHERE_STATE.starsK;
+    mat.opacity = k;
+    if (pointsRef.current) {
+      pointsRef.current.visible = k > 0.02;
+    }
+  });
+
+  return <points ref={pointsRef} geometry={geo} material={mat} />;
 }
 
 function DriftingClouds() {
@@ -108,17 +197,14 @@ function DriftingClouds() {
     <group ref={groupRef}>
       {CLOUD_GROUPS.map((c, idx) => (
         <group key={idx} position={[c.x, c.y, c.z]} scale={[c.s, c.s * 0.72, c.s]}>
-          <mesh position={[0, 0, 0]}>
+          <mesh position={[0, 0, 0]} material={cloudMaterial}>
             <sphereGeometry args={[3.2, 10, 8]} />
-            <meshBasicMaterial color="#ffffff" transparent opacity={0.82} depthWrite={false} />
           </mesh>
-          <mesh position={[-2.6, -0.4, 0.4]}>
+          <mesh position={[-2.6, -0.4, 0.4]} material={cloudMaterial}>
             <sphereGeometry args={[2.3, 10, 8]} />
-            <meshBasicMaterial color="#ffffff" transparent opacity={0.78} depthWrite={false} />
           </mesh>
-          <mesh position={[2.7, -0.3, -0.3]}>
+          <mesh position={[2.7, -0.3, -0.3]} material={cloudMaterial}>
             <sphereGeometry args={[2.5, 10, 8]} />
-            <meshBasicMaterial color="#ffffff" transparent opacity={0.78} depthWrite={false} />
           </mesh>
         </group>
       ))}
@@ -189,10 +275,54 @@ function InstancedStreetLamps() {
   const baseRef = useRef();
   const poleRef = useRef();
   const globeRef = useRef();
+  const glowRef = useRef();
+  const poolRef = useRef();
+
+  const globeMat = useMemo(
+    () =>
+      new THREE.MeshStandardMaterial({
+        color: "#fffbeb",
+        emissive: "#fde68a",
+        emissiveIntensity: 0.4,
+      }),
+    []
+  );
+  const glowMat = useMemo(
+    () =>
+      new THREE.MeshBasicMaterial({
+        color: "#ffd38a",
+        transparent: true,
+        opacity: 0,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        toneMapped: false,
+      }),
+    []
+  );
+  const poolMat = useMemo(
+    () =>
+      new THREE.MeshBasicMaterial({
+        color: "#ffd38a",
+        transparent: true,
+        opacity: 0,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      }),
+    []
+  );
+
+  useEffect(() => {
+    return () => {
+      globeMat.dispose();
+      glowMat.dispose();
+      poolMat.dispose();
+    };
+  }, [globeMat, glowMat, poolMat]);
 
   useLayoutEffect(() => {
     const dummy = new THREE.Object3D();
     LAMP_SPOTS.forEach(([x, z], i) => {
+      dummy.rotation.set(0, 0, 0);
       dummy.position.set(x, 0.25, z);
       dummy.updateMatrix();
       baseRef.current.setMatrixAt(i, dummy.matrix);
@@ -204,11 +334,28 @@ function InstancedStreetLamps() {
       dummy.position.set(x, 3.6, z);
       dummy.updateMatrix();
       globeRef.current.setMatrixAt(i, dummy.matrix);
+      glowRef.current.setMatrixAt(i, dummy.matrix);
+
+      dummy.position.set(x, 0.05, z);
+      dummy.rotation.set(-Math.PI / 2, 0, 0);
+      dummy.updateMatrix();
+      poolRef.current.setMatrixAt(i, dummy.matrix);
     });
     baseRef.current.instanceMatrix.needsUpdate = true;
     poleRef.current.instanceMatrix.needsUpdate = true;
     globeRef.current.instanceMatrix.needsUpdate = true;
+    glowRef.current.instanceMatrix.needsUpdate = true;
+    poolRef.current.instanceMatrix.needsUpdate = true;
   }, []);
+
+  useFrame(() => {
+    const k = ATMOSPHERE_STATE.lampsK;
+    globeMat.emissiveIntensity = 0.4 + k * 2.4;
+    glowMat.opacity = k * 0.35;
+    poolMat.opacity = k * 0.22;
+    if (glowRef.current) glowRef.current.visible = k > 0.02;
+    if (poolRef.current) poolRef.current.visible = k > 0.02;
+  });
 
   return (
     <group>
@@ -220,9 +367,14 @@ function InstancedStreetLamps() {
         <cylinderGeometry args={[0.06, 0.11, 3.3, 6]} />
         <meshStandardMaterial color="#27313f" metalness={0.62} roughness={0.42} />
       </instancedMesh>
-      <instancedMesh ref={globeRef} args={[null, null, LAMP_SPOTS.length]}>
+      <instancedMesh ref={globeRef} args={[null, null, LAMP_SPOTS.length]} material={globeMat}>
         <sphereGeometry args={[0.25, 10, 10]} />
-        <meshStandardMaterial color="#fffbeb" emissive="#fde68a" emissiveIntensity={0.85} />
+      </instancedMesh>
+      <instancedMesh ref={glowRef} args={[null, null, LAMP_SPOTS.length]} material={glowMat}>
+        <sphereGeometry args={[0.65, 8, 8]} />
+      </instancedMesh>
+      <instancedMesh ref={poolRef} args={[null, null, LAMP_SPOTS.length]} material={poolMat}>
+        <circleGeometry args={[2.4, 14]} />
       </instancedMesh>
     </group>
   );
@@ -300,12 +452,10 @@ function InstancedSkyline() {
 function Bridge({ x }) {
   return (
     <group position={[x, 0, 0]}>
-      {/* Bridge deck */}
       <mesh position={[0, 0.56, 0]} castShadow receiveShadow>
         <boxGeometry args={[5.4, 0.36, 12.8]} />
         <meshStandardMaterial color="#e5dac6" roughness={0.78} />
       </mesh>
-      {/* Stone & wrought iron balustrades */}
       <mesh position={[-2.5, 1.0, 0]} castShadow>
         <boxGeometry args={[0.34, 0.65, 12.8]} />
         <meshStandardMaterial color="#f2eadc" roughness={0.75} />
@@ -314,7 +464,6 @@ function Bridge({ x }) {
         <boxGeometry args={[0.34, 0.65, 12.8]} />
         <meshStandardMaterial color="#f2eadc" roughness={0.75} />
       </mesh>
-      {/* Stone corner pillars */}
       {[-5.6, 0, 5.6].map((pz, idx) => (
         <group key={idx}>
           <mesh position={[-2.5, 1.15, pz]} castShadow>
@@ -327,7 +476,6 @@ function Bridge({ x }) {
           </mesh>
         </group>
       ))}
-      {/* Arched bridge side ribs */}
       {[-2.4, 2.4].map((ax, idx) => (
         <mesh key={idx} position={[ax, 0.08, 0]} rotation={[0, Math.PI / 2, 0]}>
           <torusGeometry args={[4.4, 0.24, 8, 22, Math.PI]} />
@@ -348,23 +496,19 @@ function SouthFountainPark() {
 
   return (
     <group position={[0, 0, 28]}>
-      {/* Lawn & border curb */}
       <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.02, 0]} material={SHARED_MATERIALS.parkGrass} receiveShadow>
         <planeGeometry args={[20.5, 15.5]} />
       </mesh>
-      {/* Trimmed boxwood hedges */}
       {[-9.6, 9.6].map((hx, idx) => (
         <mesh key={idx} position={[hx, 0.35, 0]} castShadow>
           <boxGeometry args={[0.7, 0.65, 14.5]} />
           <meshStandardMaterial color="#3c7d36" roughness={0.9} />
         </mesh>
       ))}
-      {/* Gravel plaza */}
       <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.04, 0]} receiveShadow>
         <circleGeometry args={[5.4, 28]} />
         <meshStandardMaterial color="#f0e7d6" roughness={0.86} />
       </mesh>
-      {/* Two-tier Parisian stone fountain */}
       <mesh position={[0, 0.34, 0]} castShadow receiveShadow>
         <cylinderGeometry args={[2.5, 2.7, 0.65, 24]} />
         <meshStandardMaterial color="#f5ede0" roughness={0.72} />
@@ -407,7 +551,7 @@ function SeineCruiseBoat() {
   });
 
   return (
-    <group ref={boatRef} position={[0, 0.2, 3.2]}>
+    <group ref={boatRef} position={[0, 0.22, 3.2]}>
       <mesh castShadow>
         <boxGeometry args={[1.45, 0.36, 4.4]} />
         <meshStandardMaterial color="#f8fafc" roughness={0.42} />
@@ -478,30 +622,108 @@ function EvolutionUpgrades() {
   );
 }
 
+const CONNECTOR_AVENUES = [
+  [0, -18.5, 4.6, 9.5],
+  [-30, -18.5, 4.6, 9.5],
+  [30, -18.5, 4.6, 9.5],
+  [-24, 18.5, 4.6, 9.5],
+  [24, 18.5, 4.6, 9.5],
+  [0, 18.5, 4.6, 9.5],
+];
+
+function InstancedStreetsAndCrosswalks() {
+  const aveRef = useRef();
+  const zebraRef = useRef();
+
+  useLayoutEffect(() => {
+    const dummy = new THREE.Object3D();
+    CONNECTOR_AVENUES.forEach(([cx, cz, cw, cd], i) => {
+      dummy.position.set(cx, 0.024, cz);
+      dummy.rotation.set(-Math.PI / 2, 0, 0);
+      dummy.scale.set(cw, cd, 1);
+      dummy.updateMatrix();
+      aveRef.current?.setMatrixAt(i, dummy.matrix);
+    });
+    if (aveRef.current) aveRef.current.instanceMatrix.needsUpdate = true;
+
+    let zIdx = 0;
+    [-26, 0, 26].forEach((zx) => {
+      [-1.5, -0.5, 0.5, 1.5].forEach((dx) => {
+        dummy.rotation.set(-Math.PI / 2, 0, 0);
+        dummy.scale.set(0.42, 1.2, 1);
+
+        dummy.position.set(zx + dx, 0.032, -11.9);
+        dummy.updateMatrix();
+        zebraRef.current?.setMatrixAt(zIdx++, dummy.matrix);
+
+        dummy.position.set(zx + dx, 0.032, 11.9);
+        dummy.updateMatrix();
+        zebraRef.current?.setMatrixAt(zIdx++, dummy.matrix);
+      });
+    });
+    if (zebraRef.current) zebraRef.current.instanceMatrix.needsUpdate = true;
+  }, []);
+
+  return (
+    <group>
+      <instancedMesh
+        ref={aveRef}
+        args={[null, SHARED_MATERIALS.cobblestone, CONNECTOR_AVENUES.length]}
+        receiveShadow
+      >
+        <planeGeometry args={[1, 1]} />
+      </instancedMesh>
+      <instancedMesh ref={zebraRef} args={[null, null, 24]}>
+        <planeGeometry args={[1, 1]} />
+        <meshBasicMaterial color="#fcfaf5" transparent opacity={0.85} />
+      </instancedMesh>
+    </group>
+  );
+}
+
 /**
- * Rich sunlit Parisian city layout: gradient sky, drifting clouds, shimmering Seine with Bateau-Mouche,
- * arched bridges, textured boulevards, crosswalks, lush multi-cluster trees, and Haussmannian skyline.
+ * Rich Parisian city layout with dynamic sky/stars, drifting clouds, displaced Seine ripples,
+ * glowing night streetlamps, arched bridges, and Haussmannian skyline.
  */
 export default function ParisEnvironment() {
-  useFrame((_, delta) => {
-    seineWaterTexture.offset.x = (seineWaterTexture.offset.x + Math.min(delta, 0.05) * 0.03) % 1;
+  const streakMatRef = useRef();
+
+  useFrame((state, delta) => {
+    const dt = Math.min(delta, 0.05);
+    SEINE_TIME_UNIFORM.value = state.clock.elapsedTime;
+    seineWaterTexture.offset.x = (seineWaterTexture.offset.x + dt * 0.03) % 1;
+    seineStreakTexture.offset.x = (seineStreakTexture.offset.x - dt * 0.045) % 1;
+    if (streakMatRef.current) {
+      streakMatRef.current.opacity = 0.25 - 0.13 * ATMOSPHERE_STATE.starsK;
+    }
   });
 
   return (
     <group>
       <SkyDome />
+      <StarField />
       <DriftingClouds />
 
-      {/* Sunlit Parisian ground terrain */}
+      {/* Parisian ground terrain */}
       <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, -0.02, 0]} receiveShadow>
         <planeGeometry args={[175, 175]} />
         <meshStandardMaterial color="#ebe2d0" roughness={0.92} />
       </mesh>
 
-      {/* River Seine channel with scrolling sunlit ripples */}
-      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.01, 0]}>
-        <planeGeometry args={[175, 11.4]} />
-        <meshStandardMaterial map={seineWaterTexture} roughness={0.18} metalness={0.2} />
+      {/* River Seine channel with animated wave displacement & streak layer */}
+      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.06, 0]} material={SEINE_WATER_MATERIAL}>
+        <planeGeometry args={[175, 11.4, 140, 6]} />
+      </mesh>
+      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.075, 0]}>
+        <planeGeometry args={[175, 11.2]} />
+        <meshBasicMaterial
+          ref={streakMatRef}
+          map={seineStreakTexture}
+          transparent
+          opacity={0.25}
+          blending={THREE.AdditiveBlending}
+          depthWrite={false}
+        />
       </mesh>
 
       <SeineCruiseBoat />
@@ -522,7 +744,7 @@ export default function ParisEnvironment() {
         <boxGeometry args={[175, 0.08, 0.08]} />
       </mesh>
 
-      {/* Three arched bridges across the Seine */}
+      {/* Arched bridges across the Seine */}
       <Bridge x={-26} />
       <Bridge x={26} />
       <mesh position={[0, 0.36, -8.5]} castShadow receiveShadow>
@@ -534,7 +756,7 @@ export default function ParisEnvironment() {
         <meshStandardMaterial color="#e0d5c0" roughness={0.8} />
       </mesh>
 
-      {/* Wide Haussmannian cobblestone boulevards + raised sidewalks */}
+      {/* Haussmannian cobblestone boulevards */}
       <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.02, -14]} material={SHARED_MATERIALS.cobblestone} receiveShadow>
         <planeGeometry args={[112, 5.4]} />
       </mesh>
@@ -542,43 +764,8 @@ export default function ParisEnvironment() {
         <planeGeometry args={[112, 5.4]} />
       </mesh>
 
-      {/* Connector avenues from boulevards to building doors */}
-      {[
-        [0, -18.5, 4.6, 9.5],
-        [-30, -18.5, 4.6, 9.5],
-        [30, -18.5, 4.6, 9.5],
-        [-24, 18.5, 4.6, 9.5],
-        [24, 18.5, 4.6, 9.5],
-        [0, 18.5, 4.6, 9.5],
-      ].map(([cx, cz, cw, cd], idx) => (
-        <mesh
-          key={idx}
-          rotation={[-Math.PI / 2, 0, 0]}
-          position={[cx, 0.024, cz]}
-          material={SHARED_MATERIALS.cobblestone}
-          receiveShadow
-        >
-          <planeGeometry args={[cw, cd]} />
-        </mesh>
-      ))}
-
-      {/* Crisp pedestrian zebra crosswalks */}
-      {[-26, 0, 26].map((zx, bIdx) => (
-        <group key={bIdx}>
-          {[-1.5, -0.5, 0.5, 1.5].map((dx, sIdx) => (
-            <group key={sIdx}>
-              <mesh rotation={[-Math.PI / 2, 0, 0]} position={[zx + dx, 0.032, -11.9]}>
-                <planeGeometry args={[0.42, 1.2]} />
-                <meshBasicMaterial color="#fcfaf5" transparent opacity={0.85} />
-              </mesh>
-              <mesh rotation={[-Math.PI / 2, 0, 0]} position={[zx + dx, 0.032, 11.9]}>
-                <planeGeometry args={[0.42, 1.2]} />
-                <meshBasicMaterial color="#fcfaf5" transparent opacity={0.85} />
-              </mesh>
-            </group>
-          ))}
-        </group>
-      ))}
+      {/* Instanced connector avenues and pedestrian zebra crosswalks */}
+      <InstancedStreetsAndCrosswalks />
 
       {/* North green parks flanking Академия */}
       <mesh rotation={[-Math.PI / 2, 0, 0]} position={[-15, 0.015, -28]} material={SHARED_MATERIALS.parkGrass} receiveShadow>

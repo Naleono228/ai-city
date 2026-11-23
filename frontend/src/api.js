@@ -12,6 +12,33 @@ export async function fetchCityState(signal) {
   return response.json();
 }
 
+export async function fetchAgentDossier(agentId, signal) {
+  const response = await fetch(`${API_BASE}/api/agents/${agentId}`, {
+    method: "GET",
+    signal,
+    headers: { Accept: "application/json" },
+  });
+  if (!response.ok) {
+    throw new Error(`Не удалось загрузить досье (${response.status})`);
+  }
+  return response.json();
+}
+
+export async function runAcademyExam(agentId = null) {
+  const response = await fetch(`${API_BASE}/api/academy/run`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Accept: "application/json",
+    },
+    body: JSON.stringify({ agent_id: agentId || null }),
+  });
+  if (!response.ok) {
+    throw new Error(`Ошибка запуска экзамена (${response.status})`);
+  }
+  return response.json();
+}
+
 export async function createTask({ title, building_id = null, assigned_agent_id = null }) {
   const response = await fetch(`${API_BASE}/api/task`, {
     method: "POST",

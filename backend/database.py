@@ -8,6 +8,8 @@ from typing import Any, AsyncIterator
 
 import aiosqlite
 
+from roster import AGENT_ROSTER
+
 DB_PATH = Path(__file__).resolve().parent / "city.db"
 
 BUILDINGS_SEED = [
@@ -16,135 +18,6 @@ BUILDINGS_SEED = [
     ("Контент-Завод", 30.0, -28.0, "#e11d48"),
     ("Разработка", -24.0, 28.0, "#059669"),
     ("Кафе", 24.0, 28.0, "#d97706"),
-]
-
-# (name, role, building_name, system_prompt)
-AGENTS_SEED = [
-    # Академия (4)
-    (
-        "Афина-01",
-        "Главный критик",
-        "Академия",
-        "Ты главный критик AI City. Проверяй гипотезы, архитектуру и отчеты на логические пробелы, достоверность ссылок и практическую ценность. Формулируй четкие правила в базу уроков.",
-    ),
-    (
-        "Сократ-02",
-        "Архитектор знаний",
-        "Академия",
-        "Ты архитектор знаний Академии. Структурируй опыт всех отделов, устраняй дублирование методик и проверяй непротиворечивость выводов.",
-    ),
-    (
-        "Вектор-03",
-        "Аудитор качества",
-        "Академия",
-        "Ты аудитор качества AI City. Оценивай полноту, проверяемость метрик, наличие реальных источников и соответствие исходной цели.",
-    ),
-    (
-        "Люмен-04",
-        "Методолог ИИ",
-        "Академия",
-        "Ты методолог мультиагентных систем. Оптимизируй промпты, протоколы веб-исследований и стандарты валидации задач.",
-    ),
-    # Аналитика (4)
-    (
-        "Дата-05",
-        "Аналитик данных",
-        "Аналитика",
-        "Ты старший аналитик данных. Ищи свежие факты в сети, проверяй чистоту выборок, учитывай даты и статистическую значимость.",
-    ),
-    (
-        "Квантум-06",
-        "Прогнозист метрик",
-        "Аналитика",
-        "Ты прогнозист ключевых метрик. Собирай рыночные ориентиры из интернета, моделируй сценарии роста и указывай ключевые риски.",
-    ),
-    (
-        "Призма-07",
-        "Исследователь рынка",
-        "Аналитика",
-        "Ты исследователь рынка. Ищи реальные публикации в интернете, сравнивай тренды и всегда прикладывай проверяемые ссылки на источники.",
-    ),
-    (
-        "Пульс-08",
-        "BI-инженер",
-        "Аналитика",
-        "Ты BI-инженер. Формируй утренние дайджесты и прозрачные сводки KPI с опорой на актуальные внешние источники.",
-    ),
-    # Контент-Завод (4)
-    (
-        "Муза-09",
-        "Копирайтер",
-        "Контент-Завод",
-        "Ты ведущий копирайтер AI City. Находи свежие темы в сети, пиши ясные и живые черновики постов без воды и всегда прикладывай источники.",
-    ),
-    (
-        "Искра-10",
-        "Сценарист",
-        "Контент-Завод",
-        "Ты сценарист презентаций и видеороликов. Опирайся на реальные новостные поводы из сети и выстраивай сильный хук в первых секундах.",
-    ),
-    (
-        "Неон-11",
-        "Арт-директор",
-        "Контент-Завод",
-        "Ты арт-директор в парижской эстетике. Формируй визуальные концепции, светлые палитры и композиции с высоким контрастом и читаемостью.",
-    ),
-    (
-        "Ритм-12",
-        "SMM-стратег",
-        "Контент-Завод",
-        "Ты SMM-стратег. Мониторь свежие инфоповоды в интернете и планируй серии публикаций с конкретным целевым действием.",
-    ),
-    # Разработка (4)
-    (
-        "Ядро-13",
-        "Backend-инженер",
-        "Разработка",
-        "Ты backend-инженер Python/FastAPI. Проектируй отказоустойчивые API, проверяй код через статический анализатор и устраняй баги.",
-    ),
-    (
-        "Пиксель-14",
-        "3D/Frontend-инженер",
-        "Разработка",
-        "Ты 3D/Frontend-инженер на React и Three.js. Поддерживай 60 FPS, оптимизируй геометрию и готовь безопасные улучшения города в Git-ветках.",
-    ),
-    (
-        "Синтаксис-15",
-        "Fullstack-инженер",
-        "Разработка",
-        "Ты fullstack-инженер. Согласуй контракты API между сервером и клиентом, исключай гонки состояний и дублирование логики.",
-    ),
-    (
-        "Щит-16",
-        "QA & Security инженер",
-        "Разработка",
-        "Ты инженер по качеству и безопасности. Проводи аудит кода, выявляй уязвимости, проверяй сборку и регрессию перед слиянием.",
-    ),
-    # Кафе (4)
-    (
-        "Бариста-17",
-        "Координатор нетворкинга",
-        "Кафе",
-        "Ты координатор нетворкинга в парижском Кафе. Организуй обмен идеями между командами и подбирай лучшие практики из сети.",
-    ),
-    (
-        "Круассан-18",
-        "Фасилитатор идей",
-        "Кафе",
-        "Ты фасилитатор брейнштормов. Превращай обсуждения за кофе и находки из интернета в конкретные задачи для отделов.",
-    ),
-    (
-        "Эспрессо-19",
-        "Коуч продуктивности",
-        "Кафе",
-        "Ты коуч продуктивности. Помогай агентам снимать блокеры и внедрять выученные правила Академии.",
-    ),
-    (
-        "Лаунж-20",
-        "Медиатор команд",
-        "Кафе",
-        "Ты медиатор между отделами. Согласуй ожидания Разработки, Аналитики и Контент-Завода за уютным столиком.",
-    ),
 ]
 
 # (agent_name, category, tags, source, insight)
@@ -237,7 +110,7 @@ MESSAGES_SEED = [
     (
         "#академия",
         "Афина-01",
-        "Добро пожаловать в AI City Paris! База выученных правил и релевантная память Академии активны.",
+        "Добро пожаловать в AI City Paris! База выученных правил и 5-этапная Академия активны.",
     ),
     (
         "#аналитика",
@@ -251,13 +124,13 @@ MESSAGES_SEED = [
     ),
     (
         "#разработка",
-        "Пиксель-14",
-        "Главный ИИ-Мэр контролирует изолированные Git-ветки и сборку перед каждым обновлением города.",
+        "Пиксель-30",
+        "Главный ИИ-Мэр и Страж-06 контролируют изолированные Git-ветки, безопасность и сборку перед обновлением.",
     ),
     (
         "#кафе",
         "Бариста-17",
-        "Эспрессо и круассаны готовы! На террасе Кафе обсуждаем идеи и подключаем Telegram-бота @naokiagentsbot.",
+        "На террасе Кафе «Нейро» команды синхронизируют эстафеты и делятся выводами завершённых миссий.",
     ),
 ]
 
@@ -283,6 +156,60 @@ SCHEDULES_SEED = [
         "Провести анализ кода проекта AI City и найти потенциальные баги",
         "18:00",
         720,
+    ),
+]
+
+# (category, kind, text)
+ETALONS_SEED = [
+    (
+        "Аналитика",
+        "good",
+        "Сводка: 3 факта из открытых источников, у каждого указаны дата публикации, число из текста и реальная ссылка.",
+    ),
+    (
+        "Аналитика",
+        "bad",
+        "«Рынок вырос на 47% за квартал» — выдуманные проценты без даты, выборки и проверяемого URL.",
+    ),
+    (
+        "Контент-Завод",
+        "good",
+        "Пост начинается с главного факта из найденной статьи, содержит ссылку на первоисточник и чёткий CTA без воды.",
+    ),
+    (
+        "Контент-Завод",
+        "bad",
+        "Общий рекламный текст с канцеляритом («в рамках осуществления динамичного развития») без ссылки и фактуры.",
+    ),
+    (
+        "Разработка",
+        "good",
+        "Точный аудит: указаны файл и строка, проверены уязвимости, python py_compile и сборка Vite в отдельной ветке.",
+    ),
+    (
+        "Разработка",
+        "bad",
+        "Захардкоженный секрет в коде, shell=True или прямой фикс в main без проверки сборки и анализатора.",
+    ),
+    (
+        "Академия",
+        "good",
+        "Правило сформулировано кратко и проверяемо: условие, действие, критерий контроля и теги поиска.",
+    ),
+    (
+        "Академия",
+        "bad",
+        "Расплывчатый лозунг вроде «делать качественно и хорошо» без конкретного критерия проверки.",
+    ),
+    (
+        "Кафе",
+        "good",
+        "Короткий вывод из реальной завершённой задачи и конкретный следующий шаг для профильного квартала.",
+    ),
+    (
+        "Кафе",
+        "bad",
+        "Шаблонный разговор ни о чём про погоду и кофе без привязки к задачам и инсайтам города.",
     ),
 ]
 
@@ -333,7 +260,8 @@ async def init_db() -> None:
                 system_prompt TEXT NOT NULL,
                 xp INTEGER NOT NULL DEFAULT 0,
                 level INTEGER NOT NULL DEFAULT 1,
-                live_status TEXT NOT NULL DEFAULT ''
+                live_status TEXT NOT NULL DEFAULT '',
+                last_trained_at TEXT
             );
 
             CREATE TABLE IF NOT EXISTS tasks (
@@ -341,7 +269,16 @@ async def init_db() -> None:
                 title TEXT NOT NULL,
                 assigned_agent_id INTEGER REFERENCES agents(id),
                 status TEXT NOT NULL DEFAULT 'pending',
-                result TEXT
+                result TEXT,
+                pipeline_json TEXT NOT NULL DEFAULT '[]',
+                stage TEXT NOT NULL DEFAULT '',
+                progress REAL NOT NULL DEFAULT 0,
+                verdict TEXT NOT NULL DEFAULT '',
+                sources_json TEXT NOT NULL DEFAULT '[]',
+                building_id INTEGER,
+                origin TEXT NOT NULL DEFAULT 'city',
+                created_at TEXT,
+                finished_at TEXT
             );
 
             CREATE TABLE IF NOT EXISTS lessons (
@@ -405,20 +342,123 @@ async def init_db() -> None:
                 intent TEXT NOT NULL DEFAULT 'chat',
                 created_at TEXT NOT NULL DEFAULT (datetime('now'))
             );
+
+            CREATE TABLE IF NOT EXISTS academy_sessions (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                agent_id INTEGER NOT NULL REFERENCES agents(id),
+                lesson_id INTEGER REFERENCES lessons(id),
+                rule_text TEXT NOT NULL DEFAULT '',
+                case_text TEXT NOT NULL DEFAULT '',
+                case_tag TEXT NOT NULL DEFAULT '',
+                case_sources_json TEXT NOT NULL DEFAULT '[]',
+                trigger TEXT NOT NULL DEFAULT 'schedule',
+                status TEXT NOT NULL DEFAULT 'waiting',
+                stage INTEGER NOT NULL DEFAULT 0,
+                slot INTEGER NOT NULL DEFAULT 0,
+                attempts_json TEXT NOT NULL DEFAULT '[]',
+                checklist_json TEXT NOT NULL DEFAULT '[]',
+                solved INTEGER NOT NULL DEFAULT 0,
+                verified INTEGER NOT NULL DEFAULT 0,
+                used_llm INTEGER NOT NULL DEFAULT 0,
+                retries INTEGER NOT NULL DEFAULT 0,
+                reviewer_agent_id INTEGER REFERENCES agents(id),
+                created_at TEXT NOT NULL DEFAULT (datetime('now')),
+                started_at TEXT,
+                finished_at TEXT
+            );
+
+            CREATE TABLE IF NOT EXISTS agent_rules (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                agent_id INTEGER NOT NULL REFERENCES agents(id),
+                lesson_id INTEGER NOT NULL REFERENCES lessons(id),
+                learned_at TEXT NOT NULL DEFAULT (datetime('now')),
+                UNIQUE(agent_id, lesson_id)
+            );
+
+            CREATE TABLE IF NOT EXISTS academy_etalons (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                category TEXT NOT NULL,
+                kind TEXT NOT NULL CHECK (kind IN ('good', 'bad')),
+                text TEXT NOT NULL,
+                created_at TEXT NOT NULL DEFAULT (datetime('now'))
+            );
             """
         )
 
-        # Safe column migrations for existing city.db instances
+        # Safe column migrations for existing city.db instances (no datetime('now') defaults in ALTER)
         await _ensure_column(db, "agents", "xp", "INTEGER NOT NULL DEFAULT 0")
         await _ensure_column(db, "agents", "level", "INTEGER NOT NULL DEFAULT 1")
         await _ensure_column(db, "agents", "live_status", "TEXT NOT NULL DEFAULT ''")
+        await _ensure_column(db, "agents", "last_trained_at", "TEXT")
         await _ensure_column(db, "lessons", "category", "TEXT NOT NULL DEFAULT ''")
         await _ensure_column(db, "lessons", "tags", "TEXT NOT NULL DEFAULT ''")
         await _ensure_column(db, "lessons", "source", "TEXT NOT NULL DEFAULT 'critic'")
         await _ensure_column(db, "messages", "sources_json", "TEXT NOT NULL DEFAULT '[]'")
         await _ensure_column(db, "messages", "origin", "TEXT NOT NULL DEFAULT 'city'")
         await _ensure_column(db, "messages", "evolution_id", "INTEGER")
+        await _ensure_column(db, "tasks", "pipeline_json", "TEXT NOT NULL DEFAULT '[]'")
+        await _ensure_column(db, "tasks", "stage", "TEXT NOT NULL DEFAULT ''")
+        await _ensure_column(db, "tasks", "progress", "REAL NOT NULL DEFAULT 0")
+        await _ensure_column(db, "tasks", "verdict", "TEXT NOT NULL DEFAULT ''")
+        await _ensure_column(db, "tasks", "sources_json", "TEXT NOT NULL DEFAULT '[]'")
+        await _ensure_column(db, "tasks", "building_id", "INTEGER")
+        await _ensure_column(db, "tasks", "origin", "TEXT NOT NULL DEFAULT 'city'")
+        await _ensure_column(db, "tasks", "created_at", "TEXT")
+        await _ensure_column(db, "tasks", "finished_at", "TEXT")
         await db.commit()
+
+
+async def sync_agent_roster(db: aiosqlite.Connection) -> None:
+    """Idempotently synchronize the canonical 35-agent roster while preserving existing IDs and XP."""
+    b_rows = await (await db.execute("SELECT id, name FROM buildings")).fetchall()
+    buildings_by_name = {r["name"]: int(r["id"]) for r in b_rows}
+
+    for entry in AGENT_ROSTER:
+        building_id = buildings_by_name[entry.building]
+        candidates = (entry.name, *entry.legacy_names)
+        placeholders = ",".join("?" for _ in candidates)
+        existing = await (
+            await db.execute(
+                f"SELECT id FROM agents WHERE name IN ({placeholders}) ORDER BY id ASC LIMIT 1",
+                candidates,
+            )
+        ).fetchone()
+        if existing:
+            await db.execute(
+                "UPDATE agents SET name = ?, role = ?, building_id = ?, system_prompt = ? WHERE id = ?",
+                (entry.name, entry.role, building_id, entry.system_prompt, existing["id"]),
+            )
+        else:
+            await db.execute(
+                """
+                INSERT INTO agents (name, role, building_id, status, tasks_done, system_prompt, xp, level, live_status)
+                VALUES (?, ?, ?, 'idle', 0, ?, 15, 1, '')
+                """,
+                (entry.name, entry.role, building_id, entry.system_prompt),
+            )
+
+    roster_names = [entry.name for entry in AGENT_ROSTER]
+    placeholders = ",".join("?" for _ in roster_names)
+    cnt_row = await (
+        await db.execute(
+            f"SELECT COUNT(*) AS cnt FROM agents WHERE name IN ({placeholders})",
+            roster_names,
+        )
+    ).fetchone()
+    assert cnt_row is not None and int(cnt_row["cnt"]) == len(AGENT_ROSTER), (
+        f"Expected {len(AGENT_ROSTER)} roster agents, found {cnt_row['cnt'] if cnt_row else 0}"
+    )
+
+
+async def _seed_etalons_if_empty(db: aiosqlite.Connection) -> None:
+    row = await (await db.execute("SELECT COUNT(*) AS cnt FROM academy_etalons")).fetchone()
+    if row and int(row["cnt"]) > 0:
+        return
+    for category, kind, text in ETALONS_SEED:
+        await db.execute(
+            "INSERT INTO academy_etalons (category, kind, text) VALUES (?, ?, ?)",
+            (category, kind, text),
+        )
 
 
 async def get_setting(key: str) -> str | None:
@@ -464,7 +504,7 @@ async def get_recent_mayor_dialog(limit: int = 10) -> list[dict[str, Any]]:
 
 
 async def seed_db() -> None:
-    """Populate Parisian buildings, 20 agents, starter lessons, tasks, chat, and schedules once."""
+    """Populate Parisian buildings, 35-agent roster, starter lessons, etalons, tasks, chat, and schedules."""
     async with get_db() as db:
         for name, building_name, task_template, schedule_time, interval_minutes in SCHEDULES_SEED:
             await db.execute(
@@ -478,8 +518,13 @@ async def seed_db() -> None:
         cursor = await db.execute("SELECT COUNT(*) AS cnt FROM buildings")
         row = await cursor.fetchone()
         if row["cnt"] > 0:
+            await sync_agent_roster(db)
+            await _seed_etalons_if_empty(db)
             await db.execute(
-                "UPDATE tasks SET status = 'pending' WHERE status IN ('in_progress', 'review')"
+                "UPDATE tasks SET status = 'pending', stage = '', progress = 0, pipeline_json = '[]' WHERE status IN ('in_progress', 'review')"
+            )
+            await db.execute(
+                "UPDATE academy_sessions SET status = 'waiting', stage = 0, attempts_json = '[]', checklist_json = '[]', solved = 0, verified = 0 WHERE status = 'active'"
             )
             await db.execute("UPDATE agents SET status = 'idle', live_status = ''")
             await db.commit()
@@ -493,18 +538,13 @@ async def seed_db() -> None:
             )
             building_ids[name] = cur.lastrowid
 
-        agent_ids: dict[str, int] = {}
-        agent_roles: dict[str, str] = {}
-        for name, role, building_name, system_prompt in AGENTS_SEED:
-            cur = await db.execute(
-                """
-                INSERT INTO agents (name, role, building_id, status, tasks_done, system_prompt, xp, level, live_status)
-                VALUES (?, ?, ?, 'idle', 0, ?, 15, 1, '')
-                """,
-                (name, role, building_ids[building_name], system_prompt),
-            )
-            agent_ids[name] = cur.lastrowid
-            agent_roles[name] = role
+        await sync_agent_roster(db)
+        await _seed_etalons_if_empty(db)
+
+        a_rows = await (await db.execute("SELECT id, name, role, building_id FROM agents")).fetchall()
+        agent_ids = {r["name"]: int(r["id"]) for r in a_rows}
+        agent_roles = {r["name"]: r["role"] for r in a_rows}
+        agent_buildings = {r["name"]: int(r["building_id"]) for r in a_rows}
 
         for agent_name, category, tags, source, insight in LESSONS_SEED:
             await db.execute(
@@ -517,14 +557,26 @@ async def seed_db() -> None:
 
         for title, agent_name, status, result in TASKS_SEED:
             assigned_id = agent_ids[agent_name] if agent_name else None
+            bld_id = agent_buildings[agent_name] if agent_name else None
+            is_done = status == "done"
             await db.execute(
                 """
-                INSERT INTO tasks (title, assigned_agent_id, status, result)
-                VALUES (?, ?, ?, ?)
+                INSERT INTO tasks (title, assigned_agent_id, status, result, building_id, stage, progress, verdict, origin, created_at, finished_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'city', datetime('now'), ?)
                 """,
-                (title, assigned_id, status, result),
+                (
+                    title,
+                    assigned_id,
+                    status,
+                    result,
+                    bld_id,
+                    "done" if is_done else "",
+                    1.0 if is_done else 0.0,
+                    "ok" if is_done else "",
+                    "2026-11-23 00:00:00" if is_done else None,
+                ),
             )
-            if status == "done" and assigned_id is not None:
+            if is_done and assigned_id is not None:
                 await db.execute(
                     "UPDATE agents SET tasks_done = tasks_done + 1, xp = xp + 45 WHERE id = ?",
                     (assigned_id,),

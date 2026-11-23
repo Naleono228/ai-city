@@ -1,4 +1,4 @@
-import { useMemo, useRef } from "react";
+import { useLayoutEffect, useMemo, useRef } from "react";
 import { useFrame } from "@react-three/fiber";
 import * as THREE from "three";
 import { PARIS_BUILDINGS } from "../scene/pathfinding";
@@ -8,148 +8,211 @@ import {
   getAwningMaterial,
   getMonitorMaterial,
 } from "../scene/sharedAssets";
+import AcademyStands from "./AcademyStands";
+import CafeTerrace from "./CafeTerrace";
 import ParisSign3D from "./ParisSign3D";
 
-function DeskStation({ position, rotationY = 0, monitorMat }) {
+function InstancedDesks({ stations = [], monitorMat, scale = 1 }) {
+  const topRef = useRef();
+  const legRef = useRef();
+  const standRef = useRef();
+  const screenRef = useRef();
+  const seatRef = useRef();
+  const backRef = useRef();
+  const count = stations.length;
+
+  useLayoutEffect(() => {
+    if (count === 0) return;
+    const root = new THREE.Matrix4();
+    const local = new THREE.Matrix4();
+    const out = new THREE.Matrix4();
+    const pos = new THREE.Vector3();
+    const quat = new THREE.Quaternion();
+    const euler = new THREE.Euler();
+    const scl = new THREE.Vector3(scale, scale, scale);
+    const idQuat = new THREE.Quaternion();
+    const unitScl = new THREE.Vector3(1, 1, 1);
+
+    const legOffsets = [
+      [-0.78, 0.34, -0.35],
+      [0.78, 0.34, -0.35],
+      [-0.78, 0.34, 0.35],
+      [0.78, 0.34, 0.35],
+    ];
+
+    stations.forEach((s, i) => {
+      const rotY = Math.atan2(s.dx - s.lookDx, s.dz - s.lookDz);
+      euler.set(0, rotY, 0);
+      quat.setFromEuler(euler);
+      root.compose(pos.set(s.dx, 0.1, s.dz), quat, scl);
+
+      local.compose(pos.set(0, 0.72, 0), idQuat, unitScl);
+      out.copy(root).multiply(local);
+      topRef.current?.setMatrixAt(i, out);
+
+      local.compose(pos.set(0, 0.85, -0.22), idQuat, unitScl);
+      out.copy(root).multiply(local);
+      standRef.current?.setMatrixAt(i, out);
+
+      local.compose(pos.set(0, 1.15, -0.22), idQuat, unitScl);
+      out.copy(root).multiply(local);
+      screenRef.current?.setMatrixAt(i, out);
+
+      local.compose(pos.set(0, 0.44, 0.56), idQuat, unitScl);
+      out.copy(root).multiply(local);
+      seatRef.current?.setMatrixAt(i, out);
+
+      local.compose(pos.set(0, 0.7, 0.78), idQuat, unitScl);
+      out.copy(root).multiply(local);
+      backRef.current?.setMatrixAt(i, out);
+
+      legOffsets.forEach(([lx, ly, lz], lIdx) => {
+        local.compose(pos.set(lx, ly, lz), idQuat, unitScl);
+        out.copy(root).multiply(local);
+        legRef.current?.setMatrixAt(i * 4 + lIdx, out);
+      });
+    });
+
+    [
+      topRef.current,
+      legRef.current,
+      standRef.current,
+      screenRef.current,
+      seatRef.current,
+      backRef.current,
+    ].forEach((m) => {
+      if (m) m.instanceMatrix.needsUpdate = true;
+    });
+  }, [stations, count, scale]);
+
+  if (count === 0) return null;
+
   return (
-    <group position={position} rotation={[0, rotationY, 0]}>
-      {/* Desk top */}
-      <mesh
-        geometry={SHARED_GEOMETRIES.deskTop}
-        material={SHARED_MATERIALS.deskWood}
-        position={[0, 0.72, 0]}
-        castShadow
-        receiveShadow
-      />
-      {/* Desk legs */}
-      <mesh geometry={SHARED_GEOMETRIES.deskLeg} material={SHARED_MATERIALS.metalFrame} position={[-0.78, 0.34, -0.35]} />
-      <mesh geometry={SHARED_GEOMETRIES.deskLeg} material={SHARED_MATERIALS.metalFrame} position={[0.78, 0.34, -0.35]} />
-      <mesh geometry={SHARED_GEOMETRIES.deskLeg} material={SHARED_MATERIALS.metalFrame} position={[-0.78, 0.34, 0.35]} />
-      <mesh geometry={SHARED_GEOMETRIES.deskLeg} material={SHARED_MATERIALS.metalFrame} position={[0.78, 0.34, 0.35]} />
-
-      {/* Glowing monitor */}
-      <mesh
-        geometry={SHARED_GEOMETRIES.monitorStand}
-        material={SHARED_MATERIALS.metalFrame}
-        position={[0, 0.85, -0.22]}
-      />
-      <mesh
-        geometry={SHARED_GEOMETRIES.monitorScreen}
-        material={monitorMat}
-        position={[0, 1.15, -0.22]}
-      />
-
-      {/* Chair */}
-      <mesh
-        geometry={SHARED_GEOMETRIES.chairSeat}
-        material={SHARED_MATERIALS.chairSeat}
-        position={[0, 0.44, 0.56]}
-      />
-      <mesh
-        geometry={SHARED_GEOMETRIES.chairBack}
-        material={SHARED_MATERIALS.chairSeat}
-        position={[0, 0.7, 0.78]}
-      />
+    <group>
+      <instancedMesh ref={topRef} args={[SHARED_GEOMETRIES.deskTop, SHARED_MATERIALS.deskWood, count]} receiveShadow />
+      <instancedMesh ref={legRef} args={[SHARED_GEOMETRIES.deskLeg, SHARED_MATERIALS.metalFrame, count * 4]} />
+      <instancedMesh ref={standRef} args={[SHARED_GEOMETRIES.monitorStand, SHARED_MATERIALS.metalFrame, count]} />
+      <instancedMesh ref={screenRef} args={[SHARED_GEOMETRIES.monitorScreen, monitorMat, count]} />
+      <instancedMesh ref={seatRef} args={[SHARED_GEOMETRIES.chairSeat, SHARED_MATERIALS.chairSeat, count]} />
+      <instancedMesh ref={backRef} args={[SHARED_GEOMETRIES.chairBack, SHARED_MATERIALS.chairSeat, count]} />
     </group>
   );
 }
 
-function CafeBistroTable({ position, umbrellaColor = null }) {
+function InstancedCafeTables({ stations = [] }) {
+  const pedRef = useRef();
+  const topRef = useRef();
+  const cupRef = useRef();
+  const chairRef = useRef();
+  const count = stations.length;
+
+  useLayoutEffect(() => {
+    if (count === 0) return;
+    const dummy = new THREE.Object3D();
+    stations.forEach((s, i) => {
+      dummy.rotation.set(0, 0, 0);
+      dummy.scale.set(1, 1, 1);
+
+      dummy.position.set(s.dx, 0.46, s.dz);
+      dummy.updateMatrix();
+      pedRef.current?.setMatrixAt(i, dummy.matrix);
+
+      dummy.position.set(s.dx, 0.82, s.dz);
+      dummy.updateMatrix();
+      topRef.current?.setMatrixAt(i, dummy.matrix);
+
+      dummy.position.set(s.dx + 0.18, 0.9, s.dz + 0.12);
+      dummy.updateMatrix();
+      cupRef.current?.setMatrixAt(i, dummy.matrix);
+
+      dummy.scale.set(0.8, 1, 0.8);
+      dummy.position.set(s.dx - 0.75, 0.52, s.dz);
+      dummy.updateMatrix();
+      chairRef.current?.setMatrixAt(i * 2, dummy.matrix);
+
+      dummy.position.set(s.dx + 0.75, 0.52, s.dz);
+      dummy.updateMatrix();
+      chairRef.current?.setMatrixAt(i * 2 + 1, dummy.matrix);
+    });
+    [pedRef.current, topRef.current, cupRef.current, chairRef.current].forEach((m) => {
+      if (m) m.instanceMatrix.needsUpdate = true;
+    });
+  }, [stations, count]);
+
+  if (count === 0) return null;
+
   return (
-    <group position={position}>
-      <mesh
-        geometry={SHARED_GEOMETRIES.cafeTablePedestal}
-        material={SHARED_MATERIALS.wroughtIron}
-        position={[0, 0.36, 0]}
-      />
-      <mesh
-        geometry={SHARED_GEOMETRIES.cafeTableTop}
-        material={SHARED_MATERIALS.marbleTable}
-        position={[0, 0.72, 0]}
-        castShadow
-      />
-      <mesh
-        geometry={SHARED_GEOMETRIES.coffeeCup}
-        material={SHARED_MATERIALS.brassMetal}
-        position={[0.18, 0.8, 0.12]}
-      />
-      <mesh
-        geometry={SHARED_GEOMETRIES.chairSeat}
-        material={SHARED_MATERIALS.chairSeat}
-        position={[-0.75, 0.42, 0]}
-        scale={[0.8, 1, 0.8]}
-      />
-      <mesh
-        geometry={SHARED_GEOMETRIES.chairSeat}
-        material={SHARED_MATERIALS.chairSeat}
-        position={[0.75, 0.42, 0]}
-        scale={[0.8, 1, 0.8]}
-      />
-      {umbrellaColor && (
-        <group>
-          <mesh position={[0, 1.55, 0]} material={SHARED_MATERIALS.brassMetal}>
-            <cylinderGeometry args={[0.04, 0.04, 1.65, 6]} />
-          </mesh>
-          <mesh position={[0, 2.35, 0]} castShadow>
-            <coneGeometry args={[1.15, 0.45, 8]} />
-            <meshStandardMaterial color={umbrellaColor} roughness={0.6} />
-          </mesh>
-        </group>
-      )}
+    <group>
+      <instancedMesh ref={pedRef} args={[SHARED_GEOMETRIES.cafeTablePedestal, SHARED_MATERIALS.wroughtIron, count]} />
+      <instancedMesh ref={topRef} args={[SHARED_GEOMETRIES.cafeTableTop, SHARED_MATERIALS.marbleTable, count]} />
+      <instancedMesh ref={cupRef} args={[SHARED_GEOMETRIES.coffeeCup, SHARED_MATERIALS.brassMetal, count]} />
+      <instancedMesh ref={chairRef} args={[SHARED_GEOMETRIES.chairSeat, SHARED_MATERIALS.chairSeat, count * 2]} />
     </group>
   );
 }
 
-function AcademyHologram({ color }) {
-  const coreRef = useRef();
-  const ringARef = useRef();
-  const ringBRef = useRef();
+function InstancedWindows({ windowCols = [], depth, doorSign }) {
+  const trimRef = useRef();
+  const glassRef = useRef();
+  const ironRef = useRef();
+  const frontCount = windowCols.length * 2;
+  const totalWindows = frontCount * 2;
 
-  useFrame((_, delta) => {
-    const dt = Math.min(delta, 0.05);
-    if (coreRef.current) {
-      coreRef.current.rotation.y += dt * 1.1;
-      coreRef.current.rotation.x += dt * 0.45;
-    }
-    if (ringARef.current) ringARef.current.rotation.z += dt * 0.9;
-    if (ringBRef.current) ringBRef.current.rotation.x -= dt * 0.8;
-  });
+  useLayoutEffect(() => {
+    const dummy = new THREE.Object3D();
+    let idx = 0;
+    let ironIdx = 0;
+    const rows = [2.85, 5.05];
+
+    windowCols.forEach((wx) => {
+      rows.forEach((wy) => {
+        // Front facade
+        dummy.position.set(wx, wy, doorSign * (depth / 2 + 0.02));
+        dummy.updateMatrix();
+        trimRef.current?.setMatrixAt(idx, dummy.matrix);
+
+        dummy.position.set(wx, wy, doorSign * (depth / 2 + 0.05));
+        dummy.updateMatrix();
+        glassRef.current?.setMatrixAt(idx, dummy.matrix);
+        idx += 1;
+
+        dummy.position.set(wx, wy - 0.52, doorSign * (depth / 2 + 0.15));
+        dummy.updateMatrix();
+        ironRef.current?.setMatrixAt(ironIdx++, dummy.matrix);
+
+        // Back facade
+        dummy.position.set(wx, wy, -doorSign * (depth / 2 + 0.02));
+        dummy.updateMatrix();
+        trimRef.current?.setMatrixAt(idx, dummy.matrix);
+
+        dummy.position.set(wx, wy, -doorSign * (depth / 2 + 0.05));
+        dummy.updateMatrix();
+        glassRef.current?.setMatrixAt(idx, dummy.matrix);
+        idx += 1;
+      });
+    });
+
+    [trimRef.current, glassRef.current, ironRef.current].forEach((m) => {
+      if (m) m.instanceMatrix.needsUpdate = true;
+    });
+  }, [windowCols, depth, doorSign]);
 
   return (
-    <group position={[0, 0.15, 0]}>
-      {/* Base projector pad */}
-      <mesh position={[0, 0.12, 0]}>
-        <cylinderGeometry args={[1.25, 1.45, 0.24, 20]} />
-        <meshStandardMaterial color="#1e293b" metalness={0.7} roughness={0.28} />
-      </mesh>
-      <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.26, 0]}>
-        <ringGeometry args={[0.95, 1.15, 24]} />
-        <meshBasicMaterial color="#38bdf8" />
-      </mesh>
-      {/* Floating hologram core */}
-      <mesh ref={coreRef} position={[0, 1.55, 0]}>
-        <icosahedronGeometry args={[0.62, 0]} />
-        <meshStandardMaterial
-          color="#bae6fd"
-          emissive={color}
-          emissiveIntensity={1.4}
-          transparent
-          opacity={0.86}
-        />
-      </mesh>
-      <mesh ref={ringARef} position={[0, 1.55, 0]} rotation={[Math.PI / 2.2, 0, 0]}>
-        <torusGeometry args={[1.08, 0.045, 8, 32]} />
-        <meshBasicMaterial color="#38bdf8" />
-      </mesh>
-      <mesh ref={ringBRef} position={[0, 1.55, 0]} rotation={[0.4, 0.5, 0]}>
-        <torusGeometry args={[0.88, 0.035, 8, 32]} />
-        <meshBasicMaterial color="#93c5fd" />
-      </mesh>
+    <group>
+      <instancedMesh ref={trimRef} args={[null, SHARED_MATERIALS.limestoneTrim, totalWindows]}>
+        <boxGeometry args={[1.4, 1.68, 0.06]} />
+      </instancedMesh>
+      <instancedMesh ref={glassRef} args={[null, SHARED_MATERIALS.windowGlass, totalWindows]}>
+        <boxGeometry args={[1.15, 1.44, 0.06]} />
+      </instancedMesh>
+      <instancedMesh ref={ironRef} args={[null, SHARED_MATERIALS.wroughtIron, frontCount]}>
+        <boxGeometry args={[1.38, 0.32, 0.14]} />
+      </instancedMesh>
     </group>
   );
 }
 
-function DepartmentInterior({ name, color, doorSign }) {
+function DepartmentInterior({ name, color, doorSign, academy }) {
   const monitorMat = useMemo(() => getMonitorMaterial(color), [color]);
   const meta = PARIS_BUILDINGS[name] || PARIS_BUILDINGS["Академия"];
   const backZ = -doorSign * (meta.depth / 2 - 0.72);
@@ -157,8 +220,7 @@ function DepartmentInterior({ name, color, doorSign }) {
   if (name === "Кафе") {
     return (
       <group>
-        {/* Espresso counter along back wall */}
-        <mesh position={[0, 0.58, backZ + doorSign * 0.45]} castShadow>
+        <mesh position={[0, 0.58, backZ + doorSign * 0.45]}>
           <boxGeometry args={[6.4, 1.05, 0.95]} />
           <meshStandardMaterial color="#784b2a" roughness={0.65} />
         </mesh>
@@ -169,24 +231,22 @@ function DepartmentInterior({ name, color, doorSign }) {
           <boxGeometry args={[1.5, 0.38, 0.6]} />
           <meshStandardMaterial color="#e0f2fe" transparent opacity={0.6} />
         </mesh>
+        <InstancedCafeTables stations={meta.stations.slice(1)} />
+      </group>
+    );
+  }
 
-        {meta.stations.map((s, idx) => (
-          <CafeBistroTable key={idx} position={[s.dx, 0.1, s.dz]} />
-        ))}
+  if (name === "Академия") {
+    return (
+      <group>
+        <AcademyStands academy={academy} color={color} />
+        <InstancedDesks stations={meta.stations.slice(1)} monitorMat={monitorMat} scale={0.8} />
       </group>
     );
   }
 
   return (
     <group>
-      {name === "Академия" && <AcademyHologram color={color} />}
-
-      {/* Back wall departmental focal element */}
-      {name === "Академия" && (
-        <mesh position={[0, 0.72, backZ]} material={SHARED_MATERIALS.bookshelfWood}>
-          <boxGeometry args={[7.2, 1.15, 0.55]} />
-        </mesh>
-      )}
       {name === "Аналитика" && (
         <mesh position={[0, 0.92, backZ]} material={monitorMat}>
           <boxGeometry args={[6.4, 1.05, 0.18]} />
@@ -211,31 +271,19 @@ function DepartmentInterior({ name, color, doorSign }) {
           ))}
         </group>
       )}
-
-      {/* Desks & glowing monitors */}
-      {meta.stations.map((s, idx) => {
-        const rotY = name === "Академия"
-          ? Math.atan2(-s.dx, -s.dz)
-          : doorSign === 1 ? 0 : Math.PI;
-        return (
-          <DeskStation
-            key={idx}
-            position={[s.dx, 0.1, s.dz]}
-            rotationY={rotY}
-            monitorMat={monitorMat}
-          />
-        );
-      })}
+      <InstancedDesks stations={meta.stations} monitorMat={monitorMat} />
     </group>
   );
 }
 
 /**
- * Parisian Haussmannian building with permanent cutaway lower room & animated removable upper floors + mansard roof.
+ * Parisian Haussmannian building with instanced interior desks, instanced windows,
+ * permanent cutaway lower room, and animated removable upper stories.
  */
 export default function HaussmannBuilding({
   building,
   isCutaway = false,
+  academy = null,
   onSelectBuilding,
 }) {
   const meta = PARIS_BUILDINGS[building.name] || PARIS_BUILDINGS["Академия"];
@@ -274,6 +322,8 @@ export default function HaussmannBuilding({
     return cols;
   }, [width]);
 
+  const signTitle = building.name === "Кафе" ? "КАФЕ «НЕЙРО»" : building.name.toUpperCase();
+
   return (
     <group
       position={[building.x, 0, building.z]}
@@ -306,21 +356,17 @@ export default function HaussmannBuilding({
         <planeGeometry args={[width - 0.35, depth - 0.35]} />
       </mesh>
 
-      {/* Permanent Lower Cutaway Perimeter Walls (height 1.25) */}
-      {/* Back wall */}
+      {/* Permanent Lower Cutaway Perimeter Walls */}
       <mesh
         position={[0, 0.72, -doorSign * (depth / 2 - 0.18)]}
         material={SHARED_MATERIALS.limestoneLower}
-        castShadow
         receiveShadow
       >
         <boxGeometry args={[width, 1.25, 0.35]} />
       </mesh>
-      {/* Left & Right walls */}
       <mesh
         position={[-(width / 2 - 0.18), 0.72, 0]}
         material={SHARED_MATERIALS.limestoneLower}
-        castShadow
         receiveShadow
       >
         <boxGeometry args={[0.35, 1.25, depth]} />
@@ -328,16 +374,13 @@ export default function HaussmannBuilding({
       <mesh
         position={[width / 2 - 0.18, 0.72, 0]}
         material={SHARED_MATERIALS.limestoneLower}
-        castShadow
         receiveShadow
       >
         <boxGeometry args={[0.35, 1.25, depth]} />
       </mesh>
-      {/* Front wings leaving wide central doorway open */}
       <mesh
         position={[-(width / 2 - wallWingWidth / 2), 0.72, doorSign * (depth / 2 - 0.18)]}
         material={SHARED_MATERIALS.limestoneLower}
-        castShadow
         receiveShadow
       >
         <boxGeometry args={[wallWingWidth, 1.25, 0.35]} />
@@ -345,37 +388,21 @@ export default function HaussmannBuilding({
       <mesh
         position={[width / 2 - wallWingWidth / 2, 0.72, doorSign * (depth / 2 - 0.18)]}
         material={SHARED_MATERIALS.limestoneLower}
-        castShadow
         receiveShadow
       >
         <boxGeometry args={[wallWingWidth, 1.25, 0.35]} />
       </mesh>
 
-      {/* Interior stations & department equipment */}
-      <DepartmentInterior name={building.name} color={building.color} doorSign={doorSign} />
+      <DepartmentInterior
+        name={building.name}
+        color={building.color}
+        doorSign={doorSign}
+        academy={building.name === "Академия" ? academy : null}
+      />
 
-      {/* Cafe outdoor sidewalk bistro tables + potted cypress shrubs */}
-      {building.name === "Кафе" && (
-        <group position={[0, 0, doorSign * (depth / 2 + 2.1)]}>
-          <CafeBistroTable position={[-3.4, 0, 0]} umbrellaColor="#d97706" />
-          <CafeBistroTable position={[3.4, 0, 0]} umbrellaColor="#b45309" />
-          {[-5.5, 5.5].map((px, idx) => (
-            <group key={idx} position={[px, 0.2, -0.5]}>
-              <mesh position={[0, 0.25, 0]} material={SHARED_MATERIALS.deskWood}>
-                <cylinderGeometry args={[0.32, 0.24, 0.45, 10]} />
-              </mesh>
-              <mesh position={[0, 0.85, 0]} castShadow>
-                <coneGeometry args={[0.38, 1.05, 8]} />
-                <meshStandardMaterial color="#3c7d36" roughness={0.85} />
-              </mesh>
-            </group>
-          ))}
-        </group>
-      )}
+      {building.name === "Кафе" && <CafeTerrace />}
 
-      {/* Removable Upper Haussmannian Facade + Slate Mansard Roof */}
       <group ref={upperRef}>
-        {/* Main cream limestone upper stories */}
         <mesh
           position={[0, 4.1, 0]}
           material={SHARED_MATERIALS.limestoneWall}
@@ -385,7 +412,6 @@ export default function HaussmannBuilding({
           <boxGeometry args={[width, 5.5, depth]} />
         </mesh>
 
-        {/* Stone cornice bands */}
         <mesh position={[0, 1.45, 0]} material={SHARED_MATERIALS.limestoneTrim}>
           <boxGeometry args={[width + 0.34, 0.24, depth + 0.34]} />
         </mesh>
@@ -396,7 +422,6 @@ export default function HaussmannBuilding({
           <boxGeometry args={[width + 0.52, 0.34, depth + 0.52]} />
         </mesh>
 
-        {/* Framed entrance stone portal */}
         <group position={[0, 1.25, doorSign * (depth / 2 + 0.08)]}>
           <mesh position={[-1.85, 0, 0]} material={SHARED_MATERIALS.limestoneTrim}>
             <boxGeometry args={[0.36, 2.2, 0.26]} />
@@ -409,50 +434,8 @@ export default function HaussmannBuilding({
           </mesh>
         </group>
 
-        {/* Front & Back Haussmannian Windows with Stone Surrounds + Wrought Iron Juliet Balconies */}
-        {windowCols.map((wx, idx) => (
-          <group key={idx}>
-            {[2.85, 5.05].map((wy, rowIdx) => (
-              <group key={rowIdx}>
-                {/* Front facade window surround & glass */}
-                <mesh
-                  position={[wx, wy, doorSign * (depth / 2 + 0.02)]}
-                  material={SHARED_MATERIALS.limestoneTrim}
-                >
-                  <boxGeometry args={[1.4, 1.68, 0.06]} />
-                </mesh>
-                <mesh
-                  position={[wx, wy, doorSign * (depth / 2 + 0.05)]}
-                  material={SHARED_MATERIALS.windowGlass}
-                >
-                  <boxGeometry args={[1.15, 1.44, 0.06]} />
-                </mesh>
-                <mesh
-                  position={[wx, wy - 0.52, doorSign * (depth / 2 + 0.15)]}
-                  material={SHARED_MATERIALS.wroughtIron}
-                >
-                  <boxGeometry args={[1.38, 0.32, 0.14]} />
-                </mesh>
+        <InstancedWindows windowCols={windowCols} depth={depth} doorSign={doorSign} />
 
-                {/* Back facade window */}
-                <mesh
-                  position={[wx, wy, -doorSign * (depth / 2 + 0.02)]}
-                  material={SHARED_MATERIALS.limestoneTrim}
-                >
-                  <boxGeometry args={[1.4, 1.68, 0.06]} />
-                </mesh>
-                <mesh
-                  position={[wx, wy, -doorSign * (depth / 2 + 0.05)]}
-                  material={SHARED_MATERIALS.windowGlass}
-                >
-                  <boxGeometry args={[1.15, 1.44, 0.06]} />
-                </mesh>
-              </group>
-            ))}
-          </group>
-        ))}
-
-        {/* Striped Parisian fabric storefront awning */}
         <mesh
           position={[0, 2.38, doorSign * (depth / 2 + 0.72)]}
           rotation={[doorSign * 0.36, 0, 0]}
@@ -462,7 +445,6 @@ export default function HaussmannBuilding({
           <boxGeometry args={[4.5, 0.16, 1.6]} />
         </mesh>
 
-        {/* Dark-grey standing-seam slate Mansard roof aligned flush with rectangular facade */}
         <mesh
           position={[0, 8.2, 0]}
           rotation={[0, Math.PI / 4, 0]}
@@ -473,7 +455,6 @@ export default function HaussmannBuilding({
           <cylinderGeometry args={[width * 0.54, width * 0.71, 2.5, 4]} />
         </mesh>
 
-        {/* Parisian dormer windows (lucarnes) along front mansard slope */}
         {[-3.4, 0, 3.4].map((dx, idx) => (
           <group key={idx} position={[dx, 7.95, doorSign * (depth * 0.44)]}>
             <mesh material={SHARED_MATERIALS.limestoneTrim}>
@@ -488,7 +469,6 @@ export default function HaussmannBuilding({
           </group>
         ))}
 
-        {/* Zinc roof ridge cap & terracotta chimney pots */}
         <mesh position={[0, 9.52, 0]} material={SHARED_MATERIALS.wroughtIron}>
           <boxGeometry args={[width * 0.74, 0.16, depth * 0.74]} />
         </mesh>
@@ -504,11 +484,10 @@ export default function HaussmannBuilding({
         ))}
       </group>
 
-      {/* Rooftop Parisian enamel plaque (auto-hidden when inside cutaway) */}
       <ParisSign3D
         position={[0, 11.4, 0]}
-        title={building.name.toUpperCase()}
-        subtitle={`Агентов: ${building.total_agents ?? 4} (${building.active_agents ?? 0} акт.)`}
+        title={signTitle}
+        subtitle={`Агентов: ${building.total_agents ?? 7} (${building.active_agents ?? 0} акт.)`}
         color={building.color}
         hidden={isCutaway}
       />

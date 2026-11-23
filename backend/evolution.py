@@ -15,7 +15,7 @@ from typing import Any, Awaitable, Callable
 
 import aiosqlite
 
-from code_analyzer import analyze_project_code
+from code_analyzer import analyze_project_code, security_scan_text
 from llm_client import extract_json_object
 
 logger = logging.getLogger("ai_city.evolution")
@@ -323,7 +323,9 @@ class EvolutionManager:
         if delete_branch and branch_name and self.git_bin:
             self._run_sync([self.git_bin, "branch", "-D", branch_name], PROJECT_ROOT)
 
-    def _apply_developer_upgrade(self, worktree: Path) -> tuple[str, str]:
+    def _apply_developer_upgrade(
+        self, worktree: Path, chosen_id: str | None = None, note: str = ""
+    ) -> tuple[str, str]:
         """Developer agent writes the next city visual upgrade + code-audit note inside the worktree."""
         evo_json_path = worktree / EVOLUTIONS_JSON_REL
         evo_json_path.parent.mkdir(parents=True, exist_ok=True)
@@ -336,7 +338,11 @@ class EvolutionManager:
             data = {"version": 1, "upgrades": []}
 
         existing_ids = set(data.get("upgrades", []))
-        chosen = next((u for u in UPGRADE_CATALOG if u["id"] not in existing_ids), None)
+        chosen = None
+        if chosen_id:
+            chosen = next((u for u in UPGRADE_CATALOG if u["id"] == chosen_id and u["id"] not in existing_ids), None)
+        if chosen is None:
+            chosen = next((u for u in UPGRADE_CATALOG if u["id"] not in existing_ids), None)
 
         if chosen:
             data.setdefault("upgrades", []).append(chosen["id"])
@@ -344,39 +350,40 @@ class EvolutionManager:
             data["last_updated"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
             evo_json_path.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
             title = chosen["title"]
-            summary = chosen["summary"]
+            summary = note.strip() or chosen["summary"]
         else:
-            audit = analyze_project_code()
+            audit = analyze_project_code(root=worktree)
             title = f"Профилактический аудит архитектуры #{int(data.get('version', 1))}"
-            summary = f"Синхронизирован отчёт качества кода: {audit['summary']}"
+            summary = note.strip() or f"Синхронизирован отчёт качества кода: {audit['summary']}"
             data["version"] = int(data.get("version", 1)) + 1
             data["last_updated"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
             evo_json_path.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
-        audit = analyze_project_code()
+        audit = analyze_project_code(root=worktree)
         notes_path = worktree / NOTES_MD_REL
         stamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
         prev_notes = notes_path.read_text(encoding="utf-8") if notes_path.exists() else "# Журнал эволюции AI City\n\n"
-        new_entry = f"- **{stamp}** — {title} ({audit['summary']})\n"
+        note_line = f" — {note.strip()}" if note.strip() else ""
+        new_entry = f"- **{stamp}** — {title} ({audit['summary']}){note_line}\n"
         notes_path.write_text(prev_notes + new_entry, encoding="utf-8")
         return title, summary
 
     def _run_build_and_test_gate(self, worktree: Path) -> tuple[bool, str]:
         """Run frontend Vite production build and backend Python compile checks inside worktree."""
         if not self.npm_bin:
-            return False, "npm.cmd не найден в окружении."
+            return False, "Конвейер-31: npm.cmd не найден в окружении."
 
         main_nm = FRONTEND_DIR / "node_modules"
         wt_nm = worktree / "frontend" / "node_modules"
         if main_nm.exists() and not wt_nm.exists():
             link_res = self._run_sync(["cmd", "/c", "mklink", "/J", str(wt_nm), str(main_nm)], PROJECT_ROOT)
             if link_res.returncode != 0:
-                return False, f"Не удалось подключить node_modules в worktree: {link_res.stderr}"
+                return False, f"Конвейер-31: не удалось подключить node_modules в worktree: {link_res.stderr}"
 
         build_res = self._run_sync([self.npm_bin, "run", "build"], worktree / "frontend", timeout=120)
         if build_res.returncode != 0:
             err_tail = (build_res.stderr or build_res.stdout or "")[-400:]
-            return False, f"Сборка frontend завершилась с ошибкой: {err_tail}"
+            return False, f"Конвейер-31: сборка frontend завершилась с ошибкой: {err_tail}"
 
         py_files = [
             str(p)
@@ -385,9 +392,9 @@ class EvolutionManager:
         if py_files:
             py_res = self._run_sync([sys.executable, "-m", "py_compile", *py_files], worktree / "backend", timeout=30)
             if py_res.returncode != 0:
-                return False, f"Ошибка компиляции Python: {py_res.stderr[:400]}"
+                return False, f"Конвейер-31: ошибка компиляции Python: {py_res.stderr[:400]}"
 
-        return True, "npm run build и Python py_compile прошли без ошибок."
+        return True, "Конвейер-31: npm run build и Python py_compile прошли без ошибок."
 
     async def _record_rejected(
         self,
@@ -550,16 +557,57 @@ class EvolutionManager:
                 "rejected_mayor",
             )
 
+        # Страж-06 automated security & AST gate before Mayor diff review
+        full_diff_text = diff_text_res.stdout or ""
+        sec_findings = security_scan_text(full_diff_text)
+        high_sec = [f for f in sec_findings if f.get("severity") == "high"]
+        if high_sec:
+            return await self._record_rejected(
+                db,
+                branch_name,
+                title,
+                dev_summary,
+                f"Страж-06: найдена уязвимость — {high_sec[0]['message']}",
+                diff_excerpt,
+                prev_commit,
+                trigger_type,
+                "rejected_mayor",
+            )
+
+        wt_audit = await asyncio.to_thread(analyze_project_code, WORKTREE_DIR)
+        if int(wt_audit.get("syntax_errors", 0)) > 0:
+            return await self._record_rejected(
+                db,
+                branch_name,
+                title,
+                dev_summary,
+                f"Страж-06: найдена синтаксическая ошибка Python ({wt_audit['syntax_errors']}).",
+                diff_excerpt,
+                prev_commit,
+                trigger_type,
+                "rejected_mayor",
+            )
+
+        warn_sec = [f["message"] for f in sec_findings if f.get("severity") == "warn"]
+        security_summary = (
+            f"Страж-06: предупреждений {len(warn_sec)} ({'; '.join(warn_sec[:2])})"
+            if warn_sec
+            else "Страж-06: уязвимостей и ошибок синтаксиса не найдено (OK)"
+        )
+
         llm_verdict = None
         if llm_complete_fn is not None:
             llm_verdict = await llm_complete_fn(
-                "code_fix",
+                "mayor",
                 (
                     "Ты Главный ИИ-Мэр AI City. Проверь git diff на безопасность, отсутствие утечки секретов и поломки UI/API. "
                     "Если есть опасная ошибка — начни ответ ровно со слова REJECT и укажи причину. "
                     "Иначе дай краткий вердикт одобрения (1-2 предложения) на русском."
                 ),
-                f"Ветка: {branch_name}\nЗадача: {title}\nФайлы: {', '.join(changed_files)}\n{diff_stat_res.stdout}\n\n{diff_excerpt}",
+                (
+                    f"Ветка: {branch_name}\nЗадача: {title}\nФайлы: {', '.join(changed_files)}\n"
+                    f"Проверка безопасности: {security_summary}\n{diff_stat_res.stdout}\n\n{diff_excerpt}"
+                ),
             )
 
         if llm_verdict and llm_verdict.strip().upper().startswith(("REJECT", "ОТКЛОНИТЬ")):
@@ -577,7 +625,7 @@ class EvolutionManager:
 
         mayor_verdict = llm_verdict or (
             f"Проверил git diff ({len(changed_files)} файл.: {', '.join(changed_files)}). "
-            f"{build_msg} Угроз стабильности нет — ветка одобрена и влита; точка отката {prev_commit[:7]} сохранена."
+            f"{build_msg} {security_summary}. Ветка одобрена и влита; точка отката {prev_commit[:7]} сохранена."
         )
 
         await asyncio.to_thread(self._cleanup_worktree, branch_name, False)
@@ -653,6 +701,7 @@ class EvolutionManager:
             "title": title,
             "summary": dev_summary,
             "mayor_verdict": mayor_verdict,
+            "security": security_summary,
             "prev_commit": prev_commit[:7],
             "new_commit": new_commit[:7],
             "changed_files": changed_files,
@@ -664,6 +713,7 @@ class EvolutionManager:
         db: aiosqlite.Connection,
         trigger_type: str = "manual",
         llm_complete_fn: Callable[[str, str, str], Awaitable[str | None]] | None = None,
+        ideas: list[str] | None = None,
     ) -> dict[str, Any]:
         """Execute full isolated Git evolution cycle overseen by the Chief AI Mayor."""
         async with self._lock:
@@ -701,7 +751,48 @@ class EvolutionManager:
                 }
 
             try:
-                title, dev_summary = await asyncio.to_thread(self._apply_developer_upgrade, WORKTREE_DIR)
+                evo_json_path = WORKTREE_DIR / EVOLUTIONS_JSON_REL
+                existing_ids: set[str] = set()
+                if evo_json_path.exists():
+                    try:
+                        existing_ids = set(json.loads(evo_json_path.read_text(encoding="utf-8")).get("upgrades", []))
+                    except Exception:
+                        existing_ids = set()
+                available = [u for u in UPGRADE_CATALOG if u["id"] not in existing_ids]
+
+                chosen_id: str | None = available[0]["id"] if available else None
+                worker_note = ""
+                ideas_list = list(ideas or [])
+
+                if llm_complete_fn is not None and available:
+                    avail_txt = "\n".join(f"- {u['id']}: {u['title']} — {u['summary']}" for u in available)
+                    ideas_txt = "\n".join(f"- {it}" for it in ideas_list) or "- Улучшить детализацию города."
+                    mayor_raw = await llm_complete_fn(
+                        "mayor",
+                        (
+                            "Ты Главный ИИ-Мэр AI City Paris. На основе идей Прометея-11 выбери одно обновление из каталога.\n"
+                            'Ответь строго JSON без markdown: {"upgrade_id": "id из каталога", "reason": "зачем это городу"}'
+                        ),
+                        f"Идеи Прометея-11:\n{ideas_txt}\n\nДоступные улучшения:\n{avail_txt}",
+                    )
+                    mayor_parsed = extract_json_object(mayor_raw)
+                    cand_id = str((mayor_parsed or {}).get("upgrade_id") or "").strip()
+                    if any(u["id"] == cand_id for u in available):
+                        chosen_id = cand_id
+                    chosen_obj = next((u for u in available if u["id"] == chosen_id), available[0])
+                    reason_txt = str((mayor_parsed or {}).get("reason") or "").strip()
+
+                    worker_raw = await llm_complete_fn(
+                        "worker",
+                        "Ты разработчик AI City Paris. Напиши краткую заметку для evolution_notes.md (2-3 предложения на русском, без markdown-списков).",
+                        f"Выбранное улучшение: {chosen_obj['title']} ({chosen_obj['summary']}).\nПричина Мэра: {reason_txt}\nИдеи Прометея-11: {'; '.join(ideas_list)}",
+                    )
+                    if worker_raw:
+                        worker_note = worker_raw.strip().replace("\n", " ")[:260]
+
+                title, dev_summary = await asyncio.to_thread(
+                    self._apply_developer_upgrade, WORKTREE_DIR, chosen_id, worker_note
+                )
                 return await self._finalize_worktree_branch(
                     db=db,
                     branch_name=branch_name,
@@ -723,12 +814,12 @@ class EvolutionManager:
         instruction: str,
         llm_complete_fn: Callable[[str, str, str], Awaitable[str | None]] | None = None,
     ) -> dict[str, Any]:
-        """Apply a targeted user-requested code edit inside an isolated Git worktree and merge safely."""
+        """Apply a targeted user-requested code edit in 2 stages (Mayor plan -> Worker edits) inside Git worktree."""
         clean_instruction = instruction.strip()
         if not clean_instruction:
             return {"status": "error", "message": "Пустая инструкция для правки кода."}
         if llm_complete_fn is None:
-            return {"status": "error", "message": "Не настроена модель CODE_FIX_MODEL для правки кода."}
+            return {"status": "error", "message": "Не настроена модель WORKER_MODEL для правки кода."}
 
         async with self._lock:
             if not await asyncio.to_thread(self.ensure_git_repo):
@@ -756,29 +847,67 @@ class EvolutionManager:
                 }
 
             try:
-                rel_files = await asyncio.to_thread(select_candidate_files, WORKTREE_DIR, clean_instruction, 3)
-                files_context = await asyncio.to_thread(self._build_files_context, WORKTREE_DIR, rel_files, 10500)
+                candidate_pool = await asyncio.to_thread(select_candidate_files, WORKTREE_DIR, clean_instruction, 6)
+                pool_by_posix = {p.as_posix(): p for p in candidate_pool}
+
+                def _headers_sync() -> str:
+                    chunks = []
+                    for rel in candidate_pool:
+                        fp = WORKTREE_DIR / rel
+                        if not fp.is_file():
+                            continue
+                        head = fp.read_text(encoding="utf-8", errors="replace")[:400]
+                        chunks.append(f"=== {rel.as_posix()} ===\n{head}")
+                    return "\n\n".join(chunks)
+
+                headers_ctx = await asyncio.to_thread(_headers_sync)
+                plan_sys = (
+                    "Ты Главный ИИ-Мэр AI City Paris. Построй компактный план правки кода и выбери до 3 файлов из списка.\n"
+                    "Верни ТОЛЬКО валидный JSON без markdown:\n"
+                    '{"title": "краткий заголовок", "plan": ["шаг 1", "шаг 2"], '
+                    '"files": ["относительный/путь"], "acceptance": ["критерий приёмки"]}'
+                )
+                plan_user = f"Запрос пользователя: {clean_instruction}\n\nДоступные файлы:\n{headers_ctx}"
+                plan_raw = await llm_complete_fn("mayor", plan_sys, plan_user)
+                plan_parsed = extract_json_object(plan_raw) or {}
+
+                chosen_rel: list[Path] = []
+                if isinstance(plan_parsed.get("files"), list):
+                    for raw_f in plan_parsed["files"]:
+                        norm_f = str(raw_f).replace("\\", "/").strip().lstrip("./")
+                        if norm_f in pool_by_posix and not _is_path_forbidden(norm_f):
+                            chosen_rel.append(pool_by_posix[norm_f])
+                        if len(chosen_rel) >= 3:
+                            break
+                if not chosen_rel:
+                    chosen_rel = candidate_pool[:3]
+
+                files_context = await asyncio.to_thread(self._build_files_context, WORKTREE_DIR, chosen_rel, 10500)
+                plan_lines = plan_parsed.get("plan") if isinstance(plan_parsed.get("plan"), list) else []
+                acc_lines = plan_parsed.get("acceptance") if isinstance(plan_parsed.get("acceptance"), list) else []
 
                 system_prompt = (
-                    "Ты Главный ИИ-Мэр и Senior-разработчик AI City Paris. "
-                    "Внеси минимальные точные правки в показанные файлы по запросу пользователя. "
+                    "Ты Senior-разработчик AI City Paris. "
+                    "Внеси минимальные точные правки в показанные файлы строго по плану Мэра и запросу пользователя. "
                     "Верни ТОЛЬКО валидный JSON без пояснений вне JSON:\n"
                     '{"title": "краткий заголовок", "summary": "что изменено", '
                     '"edits": [{"file": "относительный/путь", "target": "точный фрагмент кода из файла", "replacement": "новый фрагмент"}]}'
                 )
                 user_prompt = (
                     f"Запрос пользователя на доработку проекта:\n{clean_instruction}\n\n"
+                    f"План Главного ИИ-Мэра: {json.dumps(plan_lines, ensure_ascii=False)}\n"
+                    f"Критерии приёмки: {json.dumps(acc_lines, ensure_ascii=False)}\n\n"
                     f"Доступные для правки файлы:\n{files_context}"
                 )
-                raw_reply = await llm_complete_fn("code_fix", system_prompt, user_prompt)
+                raw_reply = await llm_complete_fn("worker", system_prompt, user_prompt)
                 parsed = extract_json_object(raw_reply)
                 if not parsed or not isinstance(parsed.get("edits"), list):
                     return await self._record_rejected(
                         db,
                         branch_name,
-                        f"Правка: {clean_instruction[:60]}",
+                        str(plan_parsed.get("title") or f"Правка: {clean_instruction[:60]}"),
                         clean_instruction[:160],
-                        "Модель CODE_FIX_MODEL не вернула корректный JSON с точечными правками.",
+                        "Модель WORKER_MODEL не вернула корректный JSON с точечными правками.",
                         "",
                         prev_commit,
                         "code_fix",
@@ -793,7 +922,7 @@ class EvolutionManager:
                     return await self._record_rejected(
                         db,
                         branch_name,
-                        str(parsed.get("title") or f"Правка: {clean_instruction[:60]}"),
+                        str(parsed.get("title") or plan_parsed.get("title") or f"Правка: {clean_instruction[:60]}"),
                         str(parsed.get("summary") or clean_instruction[:160]),
                         reason,
                         "",
@@ -802,7 +931,7 @@ class EvolutionManager:
                         "rejected_mayor",
                     )
 
-                title = str(parsed.get("title") or f"Правка: {clean_instruction[:60]}")[:120]
+                title = str(parsed.get("title") or plan_parsed.get("title") or f"Правка: {clean_instruction[:60]}")[:120]
                 summary = str(parsed.get("summary") or clean_instruction[:180])[:280]
                 return await self._finalize_worktree_branch(
                     db=db,

@@ -2,6 +2,7 @@ import { useEffect, useRef } from "react";
 import { useFrame, useThree } from "@react-three/fiber";
 import { OrbitControls } from "@react-three/drei";
 import * as THREE from "three";
+import { ACADEMY_STAND_X } from "../scene/pathfinding";
 
 const CITY_CAMERA_POS = new THREE.Vector3(12, 58, 86);
 const CITY_TARGET = new THREE.Vector3(10, 1, 2);
@@ -9,7 +10,7 @@ const MOBILE_CITY_CAMERA_POS = new THREE.Vector3(0, 62, 94);
 const MOBILE_CITY_TARGET = new THREE.Vector3(0, 1, 2);
 
 /**
- * Smooth camera flight controller for City Overview, Building Cutaway, and Agent Focus.
+ * Smooth camera flight controller for City Overview, Building Cutaway (and Academy stands), and Agent Focus.
  */
 export function CameraController({
   viewMode,
@@ -67,8 +68,14 @@ export function CameraController({
     if (viewMode.type === "building") {
       const b = buildingsRef.current.find((item) => item.id === viewMode.buildingId);
       if (b) {
-        desiredPosRef.current.set(b.x, 16.5, b.z + 15.5);
-        desiredTargetRef.current.set(b.x, 0.8, b.z);
+        if (b.name === "Академия" && typeof viewMode.standIndex === "number") {
+          const sx = ACADEMY_STAND_X[Math.max(0, Math.min(4, viewMode.standIndex))] ?? 0;
+          desiredPosRef.current.set(b.x + sx, 9.0, b.z + 9.5);
+          desiredTargetRef.current.set(b.x + sx, 0.9, b.z - 1.8);
+        } else {
+          desiredPosRef.current.set(b.x, 16.5, b.z + 15.5);
+          desiredTargetRef.current.set(b.x, 0.8, b.z);
+        }
         transitioningRef.current = true;
       }
     } else if (viewMode.type === "agent") {
@@ -83,7 +90,7 @@ export function CameraController({
       desiredTargetRef.current.copy(cityTarget);
       transitioningRef.current = true;
     }
-  }, [viewMode.type, viewMode.buildingId, viewMode.agentId, viewMode.nonce, camera]);
+  }, [viewMode.type, viewMode.buildingId, viewMode.agentId, viewMode.standIndex, viewMode.nonce, camera]);
 
   useFrame((_, delta) => {
     const dt = Math.min(delta, 0.05);
@@ -171,7 +178,7 @@ export function BubbleProjector({
         continue;
       }
 
-      vec.set(pos.x, pos.y + 2.2, pos.z);
+      vec.set(pos.x, pos.y + 2.8, pos.z);
       vec.project(camera);
 
       if (vec.z >= 1 || vec.z <= -1) {
@@ -206,9 +213,111 @@ export function BubbleProjector({
 }
 
 /**
+ * Projects 3D agent name + status icons + thin progress bars to 2D DOM labels without React re-renders.
+ */
+export function LabelProjector({
+  agents = [],
+  selectedAgentId,
+  agentPositionsRef,
+  labelElsRef,
+  isMessengerOpen = true,
+}) {
+  const { camera, size } = useThree();
+  const vecRef = useRef(new THREE.Vector3());
+  const worldRef = useRef(new THREE.Vector3());
+  const cacheRef = useRef(new Map());
+
+  useFrame(() => {
+    const vec = vecRef.current;
+    const world = worldRef.current;
+    const cache = cacheRef.current;
+    const isMobile = size.width <= 900;
+
+    for (const ag of agents) {
+      const el = labelElsRef.current?.[ag.id];
+      if (!el) continue;
+
+      const pos = agentPositionsRef.current?.get(ag.id);
+      if (!pos) {
+        const prev = cache.get(ag.id);
+        if (!prev || prev.opacity !== "0") {
+          el.style.opacity = "0";
+          el.style.pointerEvents = "none";
+          cache.set(ag.id, { opacity: "0", transform: "" });
+        }
+        continue;
+      }
+
+      world.set(pos.x, pos.y + 2.0, pos.z);
+      const camDist = camera.position.distanceTo(world);
+      const shouldShow = Boolean(ag.live_kind) || ag.id === selectedAgentId || camDist < 34;
+
+      if (!shouldShow) {
+        const prev = cache.get(ag.id);
+        if (!prev || prev.opacity !== "0") {
+          el.style.opacity = "0";
+          el.style.pointerEvents = "none";
+          cache.set(ag.id, { opacity: "0", transform: "" });
+        }
+        continue;
+      }
+
+      vec.copy(world).project(camera);
+      if (vec.z >= 1 || vec.z <= -1) {
+        const prev = cache.get(ag.id);
+        if (!prev || prev.opacity !== "0") {
+          el.style.opacity = "0";
+          el.style.pointerEvents = "none";
+          cache.set(ag.id, { opacity: "0", transform: "" });
+        }
+        continue;
+      }
+
+      const sx = (vec.x * 0.5 + 0.5) * size.width;
+      const sy = (-vec.y * 0.5 + 0.5) * size.height;
+      const blocked =
+        isMessengerOpen &&
+        (isMobile ? sy > size.height * 0.45 : sx > size.width - 475 && sy > 60);
+
+      if (
+        blocked ||
+        sx < -80 ||
+        sx > size.width + 80 ||
+        sy < 64 ||
+        sy > size.height + 40
+      ) {
+        const prev = cache.get(ag.id);
+        if (!prev || prev.opacity !== "0") {
+          el.style.opacity = "0";
+          el.style.pointerEvents = "none";
+          cache.set(ag.id, { opacity: "0", transform: "" });
+        }
+        continue;
+      }
+
+      const tx = `translate3d(${sx.toFixed(1)}px, ${sy.toFixed(1)}px, 0) translate(-50%, -100%)`;
+      const prev = cache.get(ag.id);
+      if (!prev || prev.opacity !== "1" || prev.transform !== tx) {
+        if (!prev || prev.opacity !== "1") {
+          el.style.opacity = "1";
+          el.style.pointerEvents = "auto";
+        }
+        if (!prev || prev.transform !== tx) {
+          el.style.transform = tx;
+        }
+        cache.set(ag.id, { opacity: "1", transform: tx });
+      }
+    }
+  });
+
+  return null;
+}
+
+/**
  * Measures real render FPS inside useFrame and writes directly to the HUD badge without React re-renders.
  */
 export function FpsCounterBridge({ fpsElRef }) {
+  const { gl } = useThree();
   const statsRef = useRef({ frames: 0, elapsed: 0 });
 
   useFrame((_, delta) => {
@@ -219,6 +328,7 @@ export function FpsCounterBridge({ fpsElRef }) {
       const fps = Math.round(s.frames / s.elapsed);
       if (fpsElRef?.current) {
         fpsElRef.current.textContent = `${fps} FPS`;
+        fpsElRef.current.dataset.calls = String(gl.info.render.calls);
       }
       s.frames = 0;
       s.elapsed = 0;

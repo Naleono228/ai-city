@@ -2,15 +2,23 @@ import { Component, useCallback, useEffect, useMemo, useRef, useState } from "re
 import {
   fetchCityState,
   rollbackEvolution,
+  runAcademyExam,
   runScheduleNow,
   triggerEvolution,
   updateSimulationControl,
 } from "./api";
+import { defaultAtmosphere } from "./scene/atmosphere";
 import CityScene from "./components/CityScene";
 import TopControlBar from "./components/TopControlBar";
 import MessengerPanel from "./components/MessengerPanel";
 import SpeechBubblesOverlay from "./components/SpeechBubblesOverlay";
+import AgentLabelsOverlay from "./components/AgentLabelsOverlay";
 import BuildingExitBar from "./components/BuildingExitBar";
+import AcademyPanel from "./components/AcademyPanel";
+import AgentDossier from "./components/AgentDossier";
+import RelayTicker from "./components/RelayTicker";
+import "./features.css";
+import "./panels.css";
 
 class SceneErrorBoundary extends Component {
   constructor(props) {
@@ -47,6 +55,9 @@ export default function App() {
     tasks: [],
     lessons: [],
     messages: [],
+    pipelines: [],
+    handoffs: [],
+    academy: null,
     evolutions: [],
     evolution_quota: {},
     schedules: [],
@@ -57,17 +68,22 @@ export default function App() {
   const [error, setError] = useState(null);
   const [viewMode, setViewMode] = useState({ type: "city", nonce: 0 });
   const [selectedAgentId, setSelectedAgentId] = useState(null);
+  const [dossierAgentId, setDossierAgentId] = useState(null);
+  const [academyStand, setAcademyStand] = useState(0);
+  const [atmosphere, setAtmosphere] = useState(() => defaultAtmosphere());
   const [showBubbles, setShowBubbles] = useState(true);
   const [isMessengerOpen, setIsMessengerOpen] = useState(() =>
     typeof window !== "undefined" ? window.innerWidth > 900 : true
   );
   const [isEvolving, setIsEvolving] = useState(false);
+  const [isRunningExam, setIsRunningExam] = useState(false);
   const [toast, setToast] = useState("");
   const [activeBubbles, setActiveBubbles] = useState([]);
 
   const viewNonceRef = useRef(0);
   const agentPositionsRef = useRef(new Map());
   const bubbleElsRef = useRef({});
+  const labelElsRef = useRef({});
   const fpsElRef = useRef(null);
   const inFlightRef = useRef(false);
   const seenMsgIdsRef = useRef(new Set());
@@ -171,7 +187,6 @@ export default function App() {
     return () => clearTimeout(t);
   }, [toast]);
 
-  // Combine live web/code action bubbles (e.g. «🌐 Ищет в сети...») with recent messenger bubbles
   const displayBubbles = useMemo(() => {
     const byAgent = new Map();
     for (const ag of cityState.agents || []) {
@@ -196,26 +211,60 @@ export default function App() {
     viewNonceRef.current += 1;
     setViewMode({ type: "city", nonce: viewNonceRef.current });
     setSelectedAgentId(null);
+    setDossierAgentId(null);
   }, []);
+
+  const handleSelectBuilding = useCallback((buildingId) => {
+    viewNonceRef.current += 1;
+    setSelectedAgentId(null);
+    setAcademyStand(0);
+    setViewMode({ type: "building", buildingId, nonce: viewNonceRef.current });
+  }, []);
+
+  const handleChangeStand = useCallback(
+    (nextIdx) => {
+      const clamped = ((nextIdx % 5) + 5) % 5;
+      setAcademyStand(clamped);
+      viewNonceRef.current += 1;
+      setViewMode((prev) => ({
+        type: "building",
+        buildingId: prev.buildingId,
+        standIndex: clamped,
+        nonce: viewNonceRef.current,
+      }));
+    },
+    []
+  );
+
+  const activeBuilding =
+    viewMode.type === "building"
+      ? cityState.buildings?.find((b) => b.id === viewMode.buildingId)
+      : null;
 
   useEffect(() => {
     function onKeyDown(e) {
       if (e.key === "Escape") {
         handleExitToCity();
+        return;
+      }
+      if (activeBuilding?.name === "Академия" && !dossierAgentId) {
+        const tag = e.target?.tagName?.toLowerCase();
+        if (tag === "input" || tag === "textarea") return;
+        if (e.key === "ArrowLeft") {
+          e.preventDefault();
+          handleChangeStand(academyStand - 1);
+        } else if (e.key === "ArrowRight") {
+          e.preventDefault();
+          handleChangeStand(academyStand + 1);
+        }
       }
     }
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [handleExitToCity]);
-
-  const handleSelectBuilding = useCallback((buildingId) => {
-    viewNonceRef.current += 1;
-    setSelectedAgentId(null);
-    setViewMode({ type: "building", buildingId, nonce: viewNonceRef.current });
-  }, []);
+  }, [handleExitToCity, activeBuilding?.name, dossierAgentId, academyStand, handleChangeStand]);
 
   const handleFocusAgent = useCallback(
-    (agentOrId) => {
+    (agentOrId, openDossier = false) => {
       const agentId = typeof agentOrId === "object" ? agentOrId.id : agentOrId;
       const agent = cityState.agents?.find((a) => a.id === agentId);
       const pos = agentPositionsRef.current.get(agentId);
@@ -237,6 +286,9 @@ export default function App() {
 
       viewNonceRef.current += 1;
       setSelectedAgentId(agentId);
+      if (openDossier) {
+        setDossierAgentId(agentId);
+      }
       setViewMode({
         type: "agent",
         agentId,
@@ -246,6 +298,15 @@ export default function App() {
     },
     [cityState.agents, cityState.buildings]
   );
+
+  const handleChangeAtmosphere = useCallback((nextAtmo) => {
+    setAtmosphere(nextAtmo);
+    try {
+      localStorage.setItem("aicity.atmosphere", nextAtmo);
+    } catch {
+      // ignore storage errors
+    }
+  }, []);
 
   const handleChangeSpeed = useCallback(
     async (newSpeed) => {
@@ -284,7 +345,7 @@ export default function App() {
   const handleRunEvolution = useCallback(async () => {
     if (isEvolving) return;
     setIsEvolving(true);
-    setToast("Запуск Git-эволюции и проверки сборки под контролем Мэра…");
+    setToast("Прометей-11 и Главный ИИ-Мэр запускают Git-эволюцию…");
     try {
       const data = await triggerEvolution();
       const evo = data?.evolution || {};
@@ -296,6 +357,20 @@ export default function App() {
       setIsEvolving(false);
     }
   }, [isEvolving, loadState]);
+
+  const handleRunAcademyExam = useCallback(async () => {
+    if (isRunningExam) return;
+    setIsRunningExam(true);
+    try {
+      const res = await runAcademyExam();
+      setToast(res.message || "Экзамен назначен");
+      await loadState();
+    } catch (err) {
+      setToast(err.message || "Не удалось назначить экзамен");
+    } finally {
+      setIsRunningExam(false);
+    }
+  }, [isRunningExam, loadState]);
 
   const handleRollbackEvolution = useCallback(
     async (evoId) => {
@@ -323,11 +398,6 @@ export default function App() {
     [loadState]
   );
 
-  const activeBuilding =
-    viewMode.type === "building"
-      ? cityState.buildings?.find((b) => b.id === viewMode.buildingId)
-      : null;
-
   const focusedAgent =
     viewMode.type === "agent"
       ? cityState.agents?.find((a) => a.id === viewMode.agentId)
@@ -339,6 +409,9 @@ export default function App() {
         <CityScene
           buildings={cityState.buildings}
           agents={cityState.agents}
+          academy={cityState.academy}
+          handoffs={cityState.handoffs}
+          atmosphere={atmosphere}
           simulation={cityState.simulation}
           viewMode={viewMode}
           selectedAgentId={selectedAgentId}
@@ -347,11 +420,18 @@ export default function App() {
           isMessengerOpen={isMessengerOpen}
           agentPositionsRef={agentPositionsRef}
           bubbleElsRef={bubbleElsRef}
+          labelElsRef={labelElsRef}
           fpsElRef={fpsElRef}
           onSelectBuilding={handleSelectBuilding}
           onSelectAgent={handleFocusAgent}
         />
       </SceneErrorBoundary>
+
+      <AgentLabelsOverlay
+        agents={cityState.agents}
+        labelElsRef={labelElsRef}
+        onOpenDossier={(id) => handleFocusAgent(id, true)}
+      />
 
       <SpeechBubblesOverlay
         activeBubbles={displayBubbles}
@@ -369,6 +449,7 @@ export default function App() {
         models={cityState.models}
         integrations={cityState.integrations}
         simulation={cityState.simulation}
+        atmosphere={atmosphere}
         viewMode={viewMode}
         showBubbles={showBubbles}
         isMessengerOpen={isMessengerOpen}
@@ -384,6 +465,25 @@ export default function App() {
         onRunEvolution={handleRunEvolution}
         onRollbackEvolution={handleRollbackEvolution}
         onRunScheduleNow={handleRunScheduleNow}
+        onChangeAtmosphere={handleChangeAtmosphere}
+      />
+
+      {activeBuilding?.name === "Академия" && (
+        <AcademyPanel
+          academy={cityState.academy}
+          lessons={cityState.lessons}
+          standIndex={academyStand}
+          onChangeStand={handleChangeStand}
+          onRunExam={handleRunAcademyExam}
+          onOpenDossier={(id) => handleFocusAgent(id, true)}
+          isRunningExam={isRunningExam}
+        />
+      )}
+
+      <RelayTicker
+        pipelines={cityState.pipelines}
+        onFocusAgent={(id) => handleFocusAgent(id, false)}
+        onOpenDossier={(id) => setDossierAgentId(id)}
       />
 
       <MessengerPanel
@@ -391,7 +491,8 @@ export default function App() {
         messages={cityState.messages}
         agents={cityState.agents}
         onClose={() => setIsMessengerOpen(false)}
-        onFocusAgent={handleFocusAgent}
+        onFocusAgent={(id) => handleFocusAgent(id, false)}
+        onOpenDossier={(id) => setDossierAgentId(id)}
         onCommandSent={() => loadState()}
         onRollbackEvolution={handleRollbackEvolution}
       />
@@ -402,6 +503,21 @@ export default function App() {
         agent={focusedAgent}
         onExit={handleExitToCity}
       />
+
+      {dossierAgentId != null && (
+        <AgentDossier
+          agentId={dossierAgentId}
+          onClose={() => setDossierAgentId(null)}
+          onFocusAgent={(id) => {
+            setDossierAgentId(null);
+            handleFocusAgent(id, false);
+          }}
+          onTaskCreated={(msg) => {
+            setToast(msg);
+            loadState();
+          }}
+        />
+      )}
 
       {toast && <div className="toast-banner">{toast}</div>}
     </main>

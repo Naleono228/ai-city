@@ -1,9 +1,14 @@
 import { useState } from "react";
 
+const ATMOSPHERE_OPTIONS = [
+  { id: "morning", icon: "☀️", label: "Утро" },
+  { id: "sunset", icon: "🌅", label: "Закат" },
+  { id: "night", icon: "🌙", label: "Ночь" },
+];
+
 /**
- * Top frosted-glass Parisian control bar with counters, quick navigation,
- * simulation speed (1x/2x/4x), pause, bubble toggle, Mayor Evolution button,
- * and 3-tab Academy / Mayor / Scheduler & Integrations popover.
+ * Top frosted-glass Parisian control bar with counters, LLM queue status,
+ * atmosphere switcher, quick navigation, speed/pause, Mayor Evolution, and Academy drawer.
  */
 export default function TopControlBar({
   stats = {},
@@ -15,6 +20,7 @@ export default function TopControlBar({
   models = {},
   integrations = {},
   simulation = { speed: 1, paused: false },
+  atmosphere = "morning",
   viewMode,
   showBubbles,
   isMessengerOpen,
@@ -30,12 +36,17 @@ export default function TopControlBar({
   onRunEvolution,
   onRollbackEvolution,
   onRunScheduleNow,
+  onChangeAtmosphere,
 }) {
   const [academyOpen, setAcademyOpen] = useState(false);
   const [activeTab, setActiveTab] = useState("rules");
 
   const activeBuildingId =
     viewMode?.type === "building" ? viewMode.buildingId : null;
+
+  const q = models?.queue || {};
+  const calls = q.calls_today || {};
+  const queueTitle = `Очередь LLM: ${q.in_flight ?? 0}/${q.max_concurrent ?? 2} в работе, ждут ${q.waiting ?? 0} • Вызовов сегодня: Chat=${calls.chat ?? 0}, Mayor=${calls.mayor ?? 0}, Worker=${calls.worker ?? 0} (всего ${q.total_today ?? 0})`;
 
   return (
     <header className="top-hud-wrap">
@@ -67,9 +78,15 @@ export default function TopControlBar({
           </div>
           <div className="counter-chip" title="Активных агентов">
             <span className="counter-val">
-              {stats.active_agents ?? 0}/{stats.total_agents ?? 20}
+              {stats.active_agents ?? 0}/{stats.total_agents ?? 35}
             </span>
             <span className="counter-lbl">Акт.</span>
+          </div>
+          <div className="counter-chip llm-chip" title={queueTitle}>
+            <span className="counter-val">
+              LLM {q.in_flight ?? 0}/{q.max_concurrent ?? 2}
+            </span>
+            <span className="counter-lbl">⏳{q.waiting ?? 0}</span>
           </div>
           <button
             type="button"
@@ -115,8 +132,23 @@ export default function TopControlBar({
           ))}
         </nav>
 
-        {/* Speed, Pause, Bubbles, Mayor Evolution & Messenger Controls */}
+        {/* Atmosphere, Speed, Pause, Bubbles, Mayor Evolution & Messenger Controls */}
         <div className="sim-controls-group">
+          <div className="atmo-segmented" role="group" aria-label="Атмосфера Парижа">
+            {ATMOSPHERE_OPTIONS.map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                className={`seg-btn ${atmosphere === opt.id ? "active" : ""}`}
+                onClick={() => onChangeAtmosphere?.(opt.id)}
+                title={opt.label}
+              >
+                <span>{opt.icon}</span>
+                <span className="atmo-lbl"> {opt.label}</span>
+              </button>
+            ))}
+          </div>
+
           <div className="speed-segmented" role="group" aria-label="Скорость симуляции">
             {[1, 2, 4].map((spd) => (
               <button
@@ -306,9 +338,10 @@ export default function TopControlBar({
                   </span>
                 </div>
                 <div className="models-tier-list">
-                  <span>💬 Chat/Router: <code>{models?.chat_model || "gemini-4-hydrogen-low"}</code></span>
-                  <span>🛠 Quarter Task: <code>{models?.task_model || "gemini-4-neon-xhigh"}</code></span>
-                  <span>🧬 Code Fix (/fix): <code>{models?.code_fix_model || "gemini-4-hydrogen-high"}</code></span>
+                  <span>💬 Chat/Router (Hydrogen Low): <code>{models?.chat_model || "gemini-4-hydrogen-low"}</code></span>
+                  <span>👑 Мэр — план и проверка (Neon Extra High): <code>{models?.mayor_model || models?.task_model || "gemini-4-neon-xhigh"}</code></span>
+                  <span>🛠 Агенты — исполнение (Hydrogen High): <code>{models?.worker_model || models?.code_fix_model || "gemini-4-hydrogen-high"}</code></span>
+                  <span>⚡ Очередь LLM: <code>{q.in_flight ?? 0}/{q.max_concurrent ?? 2} в работе · ждут {q.waiting ?? 0} · вызовов сегодня {q.total_today ?? 0}</code></span>
                 </div>
               </div>
             </div>

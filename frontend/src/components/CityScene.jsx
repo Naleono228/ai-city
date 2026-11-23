@@ -1,22 +1,47 @@
-import { useEffect } from "react";
-import { Canvas } from "@react-three/fiber";
+import { useEffect, useRef } from "react";
+import { Canvas, useFrame } from "@react-three/fiber";
 import * as THREE from "three";
+import { ATMOSPHERE_STATE } from "../scene/sharedAssets";
+import AtmosphereController from "./AtmosphereController";
 import ParisEnvironment from "./ParisEnvironment";
 import EiffelTower from "./EiffelTower";
 import HaussmannBuilding from "./HaussmannBuilding";
 import AgentFigures from "./AgentFigures";
+import HandoffPulses from "./HandoffPulses";
 import {
   BubbleProjector,
   CameraController,
   FpsCounterBridge,
+  LabelProjector,
 } from "./CameraController";
 
+function CutawayInteriorLight({ cutawayBuilding }) {
+  const lightRef = useRef();
+
+  useFrame(() => {
+    const l = lightRef.current;
+    if (!l) return;
+    if (cutawayBuilding) {
+      l.position.set(cutawayBuilding.x, 4, cutawayBuilding.z);
+      l.intensity = 6 + 24 * ATMOSPHERE_STATE.lampsK;
+    } else {
+      l.intensity = 0;
+    }
+  });
+
+  return <pointLight ref={lightRef} color="#ffd9a0" distance={18} decay={2} intensity={0} />;
+}
+
 /**
- * Bright sunlit Parisian 3D city scene tuned for 60 FPS.
+ * Parisian 3D city scene with dynamic day/sunset/night atmosphere, instanced 35-agent crowd,
+ * 5-stage Academy stands, Cafe terrace, and glowing handoff pulses tuned for 60+ FPS.
  */
 export default function CityScene({
   buildings = [],
   agents = [],
+  academy = null,
+  handoffs = [],
+  atmosphere = "morning",
   simulation = { speed: 1, paused: false },
   viewMode,
   selectedAgentId,
@@ -25,10 +50,15 @@ export default function CityScene({
   isMessengerOpen = true,
   agentPositionsRef,
   bubbleElsRef,
+  labelElsRef,
   fpsElRef,
   onSelectBuilding,
   onSelectAgent,
 }) {
+  const hemiRef = useRef();
+  const sunRef = useRef();
+  const fillRef = useRef();
+
   useEffect(() => {
     return () => {
       document.body.style.cursor = "auto";
@@ -42,11 +72,18 @@ export default function CityScene({
         ? viewMode.buildingId
         : null;
 
+  const cutawayBuilding =
+    cutawayBuildingId != null
+      ? buildings.find((b) => b.id === cutawayBuildingId) || null
+      : null;
+
+  const isNarrow = typeof window !== "undefined" && window.innerWidth <= 900;
+
   return (
     <div className="canvas-layer">
       <Canvas
         shadows
-        dpr={[1, 2]}
+        dpr={isNarrow ? [1, 1.5] : [1, 2]}
         gl={{
           antialias: true,
           powerPreference: "high-performance",
@@ -55,17 +92,21 @@ export default function CityScene({
         }}
         camera={{ position: [12, 58, 86], fov: 40, near: 0.5, far: 280 }}
       >
-        <color attach="background" args={["#c3e3fb"]} />
-        <fog attach="fog" args={["#dceefb", 98, 230]} />
+        <AtmosphereController
+          atmosphere={atmosphere}
+          hemiRef={hemiRef}
+          sunRef={sunRef}
+          fillRef={fillRef}
+        />
 
-        {/* Bright Parisian daylight lighting */}
-        <hemisphereLight args={["#eef7ff", "#cbb898", 1.0]} />
+        <hemisphereLight ref={hemiRef} args={["#eef7ff", "#cbb898", 1.0]} />
         <directionalLight
+          ref={sunRef}
           position={[36, 54, 34]}
           intensity={1.72}
           color="#fff9eb"
           castShadow
-          shadow-mapSize={[2048, 2048]}
+          shadow-mapSize={isNarrow ? [1024, 1024] : [2048, 2048]}
           shadow-camera-near={10}
           shadow-camera-far={165}
           shadow-camera-left={-54}
@@ -75,7 +116,8 @@ export default function CityScene({
           shadow-bias={-0.0004}
           shadow-normalBias={0.04}
         />
-        <directionalLight position={[-30, 24, -25]} intensity={0.42} color="#cde7ff" />
+        <directionalLight ref={fillRef} position={[-30, 24, -25]} intensity={0.42} color="#cde7ff" />
+        <CutawayInteriorLight cutawayBuilding={cutawayBuilding} />
 
         <ParisEnvironment />
         <EiffelTower />
@@ -85,6 +127,7 @@ export default function CityScene({
             key={building.id}
             building={building}
             isCutaway={cutawayBuildingId === building.id}
+            academy={building.name === "Академия" ? academy : null}
             onSelectBuilding={onSelectBuilding}
           />
         ))}
@@ -94,9 +137,11 @@ export default function CityScene({
           speed={simulation?.speed ?? 1}
           paused={simulation?.paused ?? false}
           selectedAgentId={selectedAgentId}
-          onSelectAgent={onSelectAgent}
+          onSelectAgent={(ag) => onSelectAgent?.(ag, true)}
           agentPositionsRef={agentPositionsRef}
         />
+
+        <HandoffPulses handoffs={handoffs} agentPositionsRef={agentPositionsRef} />
 
         <CameraController
           viewMode={viewMode}
@@ -109,6 +154,13 @@ export default function CityScene({
           isMessengerOpen={isMessengerOpen}
           agentPositionsRef={agentPositionsRef}
           bubbleElsRef={bubbleElsRef}
+        />
+        <LabelProjector
+          agents={agents}
+          selectedAgentId={selectedAgentId}
+          agentPositionsRef={agentPositionsRef}
+          labelElsRef={labelElsRef}
+          isMessengerOpen={isMessengerOpen}
         />
         <FpsCounterBridge fpsElRef={fpsElRef} />
       </Canvas>

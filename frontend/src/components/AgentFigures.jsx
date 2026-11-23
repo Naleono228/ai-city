@@ -1,12 +1,14 @@
-import { useRef } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef } from "react";
 import { useFrame } from "@react-three/fiber";
-import { buildParisRoute, getStationPosition } from "../scene/pathfinding";
+import * as THREE from "three";
+import { buildParisRoute, getAgentTarget } from "../scene/pathfinding";
 import {
-  AGENT_HAIR_MATERIALS,
+  AGENT_HAIR_COLORS,
   SHARED_GEOMETRIES,
   SHARED_MATERIALS,
-  getAgentJacketMaterial,
 } from "../scene/sharedAssets";
+
+const MAX_AGENTS = 48;
 
 function shortestAngleDiff(current, target) {
   let diff = (target - current + Math.PI) % (Math.PI * 2);
@@ -14,264 +16,8 @@ function shortestAngleDiff(current, target) {
   return diff - Math.PI;
 }
 
-function AgentFigure({
-  agent,
-  speed = 1,
-  paused = false,
-  isSelected,
-  onSelect,
-  agentPositionsRef,
-}) {
-  const groupRef = useRef();
-  const bodyRef = useRef();
-  const leftLegRef = useRef();
-  const rightLegRef = useRef();
-  const leftArmRef = useRef();
-  const rightArmRef = useRef();
-  const badgeRef = useRef();
-
-  const initialStation = getStationPosition(
-    agent.target_building_name || agent.building_name,
-    agent.station_index ?? 0
-  );
-
-  const navRef = useRef({
-    x: initialStation.x,
-    z: initialStation.z,
-    rotY: 0,
-    walkPhase: agent.id * 0.65,
-    currentBuildingName: agent.target_building_name || agent.building_name,
-    lastTargetKey: `${agent.target_building_name}:${agent.station_index}`,
-    route: [],
-    routeIndex: 0,
-    lookAtX: initialStation.lookAtX,
-    lookAtZ: initialStation.lookAtZ,
-  });
-
-  const jacketMat = getAgentJacketMaterial(agent.color || "#2563eb");
-  const hairMat = AGENT_HAIR_MATERIALS[agent.id % AGENT_HAIR_MATERIALS.length];
-  const statusColor =
-    agent.status === "learning"
-      ? "#0ea5e9"
-      : agent.status === "working"
-        ? "#f59e0b"
-        : agent.color || "#2563eb";
-
-  useFrame((state, delta) => {
-    const dt = Math.min(delta, 0.05);
-    const t = state.clock.elapsedTime;
-    const nav = navRef.current;
-
-    const targetBuildingName = agent.target_building_name || agent.building_name;
-    const stationIdx = agent.station_index ?? 0;
-    const targetKey = `${targetBuildingName}:${stationIdx}`;
-
-    if (targetKey !== nav.lastTargetKey) {
-      const station = getStationPosition(targetBuildingName, stationIdx);
-      nav.route = buildParisRoute(
-        { x: nav.x, z: nav.z },
-        nav.currentBuildingName,
-        targetBuildingName,
-        stationIdx
-      );
-      nav.routeIndex = 0;
-      nav.lastTargetKey = targetKey;
-      nav.currentBuildingName = targetBuildingName;
-      nav.lookAtX = station.lookAtX;
-      nav.lookAtZ = station.lookAtZ;
-    }
-
-    let moving = false;
-    if (!paused && nav.routeIndex < nav.route.length) {
-      const wp = nav.route[nav.routeIndex];
-      const dx = wp.x - nav.x;
-      const dz = wp.z - nav.z;
-      const dist = Math.hypot(dx, dz);
-
-      if (dist <= 0.12) {
-        nav.x = wp.x;
-        nav.z = wp.z;
-        nav.routeIndex += 1;
-      } else {
-        const moveSpeed = 12.5 * Math.max(1, speed);
-        const step = Math.min(dist, moveSpeed * dt);
-        nav.x += (dx / dist) * step;
-        nav.z += (dz / dist) * step;
-
-        const desiredRot = Math.atan2(dx, dz);
-        nav.rotY += shortestAngleDiff(nav.rotY, desiredRot) * Math.min(1, dt * 14);
-        moving = true;
-        nav.walkPhase += dt * (13 * Math.min(2.2, Math.max(1, speed * 0.65)));
-      }
-    } else {
-      // Smoothly face station desk/hologram/table when stationed inside
-      const lookDx = nav.lookAtX - nav.x;
-      const lookDz = nav.lookAtZ - nav.z;
-      if (Math.hypot(lookDx, lookDz) > 0.1) {
-        const desiredRot = Math.atan2(lookDx, lookDz);
-        nav.rotY += shortestAngleDiff(nav.rotY, desiredRot) * Math.min(1, dt * 6);
-      }
-    }
-
-    if (groupRef.current) {
-      groupRef.current.position.x = nav.x;
-      groupRef.current.position.z = nav.z;
-      groupRef.current.rotation.y = nav.rotY;
-    }
-
-    if (bodyRef.current) {
-      bodyRef.current.position.y = moving
-        ? Math.abs(Math.sin(nav.walkPhase)) * 0.09
-        : Math.sin(t * 2.2 + agent.id) * 0.02;
-    }
-
-    if (leftLegRef.current && rightLegRef.current) {
-      const swing = moving ? Math.sin(nav.walkPhase) * 0.58 : 0;
-      leftLegRef.current.rotation.x = swing;
-      rightLegRef.current.rotation.x = -swing;
-    }
-
-    if (leftArmRef.current && rightArmRef.current) {
-      const armSwing = moving
-        ? Math.sin(nav.walkPhase) * 0.45
-        : agent.status === "working"
-          ? -0.45 + Math.sin(t * 8 + agent.id) * 0.08
-          : 0;
-      leftArmRef.current.rotation.x = -armSwing;
-      rightArmRef.current.rotation.x = moving ? armSwing : armSwing;
-    }
-
-    if (badgeRef.current) {
-      badgeRef.current.rotation.y += dt * 2.0;
-      badgeRef.current.position.y = 1.66 + Math.sin(t * 3 + agent.id) * 0.05;
-    }
-
-    if (agentPositionsRef?.current) {
-      agentPositionsRef.current.set(agent.id, {
-        x: nav.x,
-        y: 0.2,
-        z: nav.z,
-        buildingId: agent.target_building_id || agent.building_id,
-      });
-    }
-  });
-
-  return (
-    <group
-      ref={groupRef}
-      position={[navRef.current.x, 0.18, navRef.current.z]}
-      onClick={(e) => {
-        if (e.delta > 5) return;
-        e.stopPropagation();
-        onSelect?.(agent);
-      }}
-      onPointerOver={(e) => {
-        e.stopPropagation();
-        document.body.style.cursor = "pointer";
-      }}
-      onPointerOut={() => {
-        document.body.style.cursor = "auto";
-      }}
-    >
-      {/* Contact shadow disc */}
-      <mesh
-        rotation={[-Math.PI / 2, 0, 0]}
-        position={[0, 0.02, 0]}
-        geometry={SHARED_GEOMETRIES.agentShadowDisc}
-        material={SHARED_MATERIALS.contactShadow}
-      />
-
-      {/* Ground selection / status halo */}
-      <mesh
-        rotation={[-Math.PI / 2, 0, 0]}
-        position={[0, 0.03, 0]}
-        geometry={SHARED_GEOMETRIES.agentHalo}
-      >
-        <meshBasicMaterial
-          color={isSelected ? "#0f172a" : statusColor}
-          transparent
-          opacity={isSelected ? 0.9 : agent.status === "idle" ? 0.35 : 0.85}
-        />
-      </mesh>
-
-      <group ref={bodyRef}>
-        {/* Legs */}
-        <group ref={leftLegRef} position={[-0.1, 0.38, 0]}>
-          <mesh
-            geometry={SHARED_GEOMETRIES.agentLeg}
-            material={SHARED_MATERIALS.agentPants}
-            position={[0, -0.18, 0]}
-            castShadow
-          />
-        </group>
-        <group ref={rightLegRef} position={[0.1, 0.38, 0]}>
-          <mesh
-            geometry={SHARED_GEOMETRIES.agentLeg}
-            material={SHARED_MATERIALS.agentPants}
-            position={[0, -0.18, 0]}
-            castShadow
-          />
-        </group>
-
-        {/* Torso (department jacket color) + crisp collar */}
-        <mesh
-          geometry={SHARED_GEOMETRIES.agentTorso}
-          material={jacketMat}
-          position={[0, 0.68, 0]}
-          castShadow
-        />
-        <mesh
-          geometry={SHARED_GEOMETRIES.agentCollar}
-          material={SHARED_MATERIALS.agentCollar}
-          position={[0, 0.93, 0]}
-        />
-
-        {/* Arms */}
-        <group ref={leftArmRef} position={[-0.27, 0.88, 0]}>
-          <mesh
-            geometry={SHARED_GEOMETRIES.agentArm}
-            material={jacketMat}
-            position={[0, -0.16, 0]}
-          />
-        </group>
-        <group ref={rightArmRef} position={[0.27, 0.88, 0]}>
-          <mesh
-            geometry={SHARED_GEOMETRIES.agentArm}
-            material={jacketMat}
-            position={[0, -0.16, 0]}
-          />
-        </group>
-
-        {/* Head & varied natural hair */}
-        <mesh
-          geometry={SHARED_GEOMETRIES.agentHead}
-          material={SHARED_MATERIALS.agentSkin}
-          position={[0, 1.12, 0]}
-          castShadow
-        />
-        <mesh
-          geometry={SHARED_GEOMETRIES.agentHairCap}
-          material={hairMat}
-          position={[0, 1.14, -0.02]}
-        />
-      </group>
-
-      {/* Active work/learning floating indicator */}
-      {agent.status !== "idle" && (
-        <mesh ref={badgeRef} geometry={SHARED_GEOMETRIES.agentBadge} position={[0, 1.66, 0]}>
-          <meshStandardMaterial
-            color={statusColor}
-            emissive={statusColor}
-            emissiveIntensity={1.2}
-          />
-        </mesh>
-      )}
-    </group>
-  );
-}
-
 /**
- * Renders all 20 agents navigating Parisian streets, bridges, and interior stations at 60 FPS.
+ * Instanced 3D crowd renderer for 35+ Parisian AI City agents at 60+ FPS.
  */
 export default function AgentFigures({
   agents = [],
@@ -281,19 +27,419 @@ export default function AgentFigures({
   onSelectAgent,
   agentPositionsRef,
 }) {
+  const agentsRef = useRef(agents);
+  agentsRef.current = agents;
+  const speedRef = useRef(speed);
+  speedRef.current = speed;
+  const pausedRef = useRef(paused);
+  pausedRef.current = paused;
+  const selectedRef = useRef(selectedAgentId);
+  selectedRef.current = selectedAgentId;
+
+  const navMapRef = useRef(new Map());
+
+  const shadowRef = useRef();
+  const haloRef = useRef();
+  const legsRef = useRef();
+  const torsoRef = useRef();
+  const collarRef = useRef();
+  const armsRef = useRef();
+  const headRef = useRef();
+  const hairRef = useRef();
+  const badgeRef = useRef();
+  const hitRef = useRef();
+
+  const materials = useMemo(() => {
+    return {
+      halo: new THREE.MeshBasicMaterial({
+        color: "#ffffff",
+        transparent: true,
+        opacity: 0.78,
+        depthWrite: false,
+      }),
+      jacket: new THREE.MeshStandardMaterial({
+        color: "#ffffff",
+        roughness: 0.58,
+        metalness: 0.08,
+      }),
+      hair: new THREE.MeshStandardMaterial({
+        color: "#ffffff",
+        roughness: 0.75,
+        metalness: 0.05,
+      }),
+      badge: new THREE.MeshBasicMaterial({
+        color: "#ffffff",
+        toneMapped: false,
+      }),
+      hit: new THREE.MeshBasicMaterial({
+        colorWrite: false,
+        depthWrite: false,
+      }),
+    };
+  }, []);
+
+  const hitBoxGeo = useMemo(() => new THREE.BoxGeometry(0.7, 1.8, 0.7), []);
+
+  const tmps = useMemo(
+    () => ({
+      root: new THREE.Matrix4(),
+      local: new THREE.Matrix4(),
+      out: new THREE.Matrix4(),
+      pivot: new THREE.Matrix4(),
+      rotX: new THREE.Matrix4(),
+      off: new THREE.Matrix4(),
+      quat: new THREE.Quaternion(),
+      euler: new THREE.Euler(),
+      pos: new THREE.Vector3(),
+      scale: new THREE.Vector3(1, 1, 1),
+      color: new THREE.Color(),
+    }),
+    []
+  );
+
+  useEffect(() => {
+    return () => {
+      Object.values(materials).forEach((m) => m.dispose());
+      hitBoxGeo.dispose();
+    };
+  }, [materials, hitBoxGeo]);
+
+  useLayoutEffect(() => {
+    if (hitRef.current) {
+      hitRef.current.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 400);
+      hitRef.current.computeBoundingSphere = () => {};
+    }
+  }, []);
+
+  const colorKey = useMemo(
+    () =>
+      agents
+        .map((a) => `${a.id}:${a.status}:${a.color || ""}:${a.id === selectedAgentId ? 1 : 0}`)
+        .join("|"),
+    [agents, selectedAgentId]
+  );
+
+  useLayoutEffect(() => {
+    const count = Math.min(agents.length, MAX_AGENTS);
+    const meshes = [
+      shadowRef.current,
+      haloRef.current,
+      torsoRef.current,
+      collarRef.current,
+      headRef.current,
+      hairRef.current,
+      badgeRef.current,
+      hitRef.current,
+    ];
+    meshes.forEach((m) => {
+      if (m) m.count = count;
+    });
+    if (legsRef.current) legsRef.current.count = count * 2;
+    if (armsRef.current) armsRef.current.count = count * 2;
+
+    const c = tmps.color;
+    for (let i = 0; i < count; i += 1) {
+      const ag = agents[i];
+      const baseColor = ag.color || "#2563eb";
+      const statusColor =
+        ag.status === "learning"
+          ? "#0ea5e9"
+          : ag.status === "working"
+            ? "#f59e0b"
+            : baseColor;
+      const haloColor = ag.id === selectedAgentId ? "#0f172a" : statusColor;
+
+      if (torsoRef.current) {
+        c.set(baseColor);
+        torsoRef.current.setColorAt(i, c);
+      }
+      if (armsRef.current) {
+        c.set(baseColor);
+        armsRef.current.setColorAt(i * 2, c);
+        armsRef.current.setColorAt(i * 2 + 1, c);
+      }
+      if (hairRef.current) {
+        c.set(AGENT_HAIR_COLORS[ag.id % AGENT_HAIR_COLORS.length]);
+        hairRef.current.setColorAt(i, c);
+      }
+      if (haloRef.current) {
+        c.set(haloColor);
+        haloRef.current.setColorAt(i, c);
+      }
+      if (badgeRef.current) {
+        c.set(statusColor);
+        badgeRef.current.setColorAt(i, c);
+      }
+    }
+    [torsoRef.current, armsRef.current, hairRef.current, haloRef.current, badgeRef.current].forEach(
+      (m) => {
+        if (m && m.instanceColor) m.instanceColor.needsUpdate = true;
+      }
+    );
+  }, [agents, colorKey, selectedAgentId, tmps]);
+
+  useFrame((state, delta) => {
+    const list = agentsRef.current;
+    const count = Math.min(list.length, MAX_AGENTS);
+    if (count === 0) return;
+
+    const dt = Math.min(delta, 0.05);
+    const t = state.clock.elapsedTime;
+    const spd = speedRef.current;
+    const isPaused = pausedRef.current;
+    const selId = selectedRef.current;
+    const navMap = navMapRef.current;
+    const { root, local, out, pivot, rotX, off, quat, euler, pos, scale } = tmps;
+
+    for (let i = 0; i < count; i += 1) {
+      const agent = list[i];
+      const target = getAgentTarget(agent);
+      let nav = navMap.get(agent.id);
+      if (!nav) {
+        nav = {
+          x: target.x,
+          z: target.z,
+          rotY: 0,
+          walkPhase: agent.id * 0.65,
+          currentBuildingName: target.buildingName,
+          lastTargetKey: target.key,
+          route: [],
+          routeIndex: 0,
+          lookAtX: target.lookAtX,
+          lookAtZ: target.lookAtZ,
+        };
+        navMap.set(agent.id, nav);
+      }
+
+      if (target.key !== nav.lastTargetKey) {
+        nav.route = buildParisRoute(
+          { x: nav.x, z: nav.z },
+          nav.currentBuildingName,
+          target.buildingName,
+          target
+        );
+        nav.routeIndex = 0;
+        nav.lastTargetKey = target.key;
+        nav.currentBuildingName = target.buildingName;
+        nav.lookAtX = target.lookAtX;
+        nav.lookAtZ = target.lookAtZ;
+      }
+
+      let moving = false;
+      if (!isPaused && nav.routeIndex < nav.route.length) {
+        const wp = nav.route[nav.routeIndex];
+        const dx = wp.x - nav.x;
+        const dz = wp.z - nav.z;
+        const dist = Math.hypot(dx, dz);
+
+        if (dist <= 0.12) {
+          nav.x = wp.x;
+          nav.z = wp.z;
+          nav.routeIndex += 1;
+        } else {
+          const moveSpeed = 12.5 * Math.max(1, spd);
+          const step = Math.min(dist, moveSpeed * dt);
+          nav.x += (dx / dist) * step;
+          nav.z += (dz / dist) * step;
+
+          const desiredRot = Math.atan2(dx, dz);
+          nav.rotY += shortestAngleDiff(nav.rotY, desiredRot) * Math.min(1, dt * 14);
+          moving = true;
+          nav.walkPhase += dt * (13 * Math.min(2.2, Math.max(1, spd * 0.65)));
+        }
+      } else {
+        const lookDx = nav.lookAtX - nav.x;
+        const lookDz = nav.lookAtZ - nav.z;
+        if (Math.hypot(lookDx, lookDz) > 0.1) {
+          const desiredRot = Math.atan2(lookDx, lookDz);
+          nav.rotY += shortestAngleDiff(nav.rotY, desiredRot) * Math.min(1, dt * 6);
+        }
+      }
+
+      if (agentPositionsRef?.current) {
+        agentPositionsRef.current.set(agent.id, {
+          x: nav.x,
+          y: 0.2,
+          z: nav.z,
+          buildingId: agent.target_building_id || agent.building_id,
+        });
+      }
+
+      // Compose root matrix
+      euler.set(0, nav.rotY, 0);
+      quat.setFromEuler(euler);
+      root.compose(pos.set(nav.x, 0.18, nav.z), quat, scale.set(1, 1, 1));
+
+      const bobY = moving
+        ? Math.abs(Math.sin(nav.walkPhase)) * 0.09
+        : Math.sin(t * 2.2 + agent.id) * 0.02;
+
+      // Contact shadow disc
+      euler.set(-Math.PI / 2, 0, 0);
+      quat.setFromEuler(euler);
+      local.compose(pos.set(0, 0.02, 0), quat, scale.set(1, 1, 1));
+      out.copy(root).multiply(local);
+      shadowRef.current?.setMatrixAt(i, out);
+
+      // Ground halo
+      const haloScale = agent.id === selId ? 1.25 : 1.0;
+      local.compose(pos.set(0, 0.03, 0), quat, scale.set(haloScale, haloScale, 1));
+      out.copy(root).multiply(local);
+      haloRef.current?.setMatrixAt(i, out);
+
+      // Torso, collar, head, hair, hit proxy (identity rotation in root space)
+      quat.identity();
+      local.compose(pos.set(0, 0.68 + bobY, 0), quat, scale.set(1, 1, 1));
+      out.copy(root).multiply(local);
+      torsoRef.current?.setMatrixAt(i, out);
+
+      local.compose(pos.set(0, 0.93 + bobY, 0), quat, scale);
+      out.copy(root).multiply(local);
+      collarRef.current?.setMatrixAt(i, out);
+
+      local.compose(pos.set(0, 1.12 + bobY, 0), quat, scale);
+      out.copy(root).multiply(local);
+      headRef.current?.setMatrixAt(i, out);
+
+      local.compose(pos.set(0, 1.14 + bobY, -0.02), quat, scale);
+      out.copy(root).multiply(local);
+      hairRef.current?.setMatrixAt(i, out);
+
+      local.compose(pos.set(0, 0.9, 0), quat, scale);
+      out.copy(root).multiply(local);
+      hitRef.current?.setMatrixAt(i, out);
+
+      // Legs (left, right)
+      const legSwing = moving ? Math.sin(nav.walkPhase) * 0.58 : 0;
+      off.makeTranslation(0, -0.18, 0);
+
+      pivot.makeTranslation(-0.1, 0.38 + bobY, 0);
+      rotX.makeRotationX(legSwing);
+      out.copy(root).multiply(pivot).multiply(rotX).multiply(off);
+      legsRef.current?.setMatrixAt(i * 2, out);
+
+      pivot.makeTranslation(0.1, 0.38 + bobY, 0);
+      rotX.makeRotationX(-legSwing);
+      out.copy(root).multiply(pivot).multiply(rotX).multiply(off);
+      legsRef.current?.setMatrixAt(i * 2 + 1, out);
+
+      // Arms (left, right)
+      const armSwing = moving
+        ? Math.sin(nav.walkPhase) * 0.45
+        : agent.status === "working"
+          ? -0.45 + Math.sin(t * 8 + agent.id) * 0.08
+          : 0;
+      off.makeTranslation(0, -0.16, 0);
+
+      pivot.makeTranslation(-0.27, 0.88 + bobY, 0);
+      rotX.makeRotationX(-armSwing);
+      out.copy(root).multiply(pivot).multiply(rotX).multiply(off);
+      armsRef.current?.setMatrixAt(i * 2, out);
+
+      pivot.makeTranslation(0.27, 0.88 + bobY, 0);
+      rotX.makeRotationX(armSwing);
+      out.copy(root).multiply(pivot).multiply(rotX).multiply(off);
+      armsRef.current?.setMatrixAt(i * 2 + 1, out);
+
+      // Active badge
+      if (agent.status === "idle") {
+        local.compose(pos.set(0, 1.66, 0), quat, scale.set(0, 0, 0));
+      } else {
+        euler.set(0, t * 2.0 + agent.id, 0);
+        quat.setFromEuler(euler);
+        local.compose(
+          pos.set(0, 1.66 + Math.sin(t * 3 + agent.id) * 0.05, 0),
+          quat,
+          scale.set(1, 1, 1)
+        );
+      }
+      out.copy(root).multiply(local);
+      badgeRef.current?.setMatrixAt(i, out);
+    }
+
+    [
+      shadowRef.current,
+      haloRef.current,
+      legsRef.current,
+      torsoRef.current,
+      collarRef.current,
+      armsRef.current,
+      headRef.current,
+      hairRef.current,
+      badgeRef.current,
+      hitRef.current,
+    ].forEach((m) => {
+      if (m) m.instanceMatrix.needsUpdate = true;
+    });
+  });
+
   return (
     <group>
-      {agents.map((agent) => (
-        <AgentFigure
-          key={agent.id}
-          agent={agent}
-          speed={speed}
-          paused={paused}
-          isSelected={agent.id === selectedAgentId}
-          onSelect={onSelectAgent}
-          agentPositionsRef={agentPositionsRef}
-        />
-      ))}
+      <instancedMesh
+        ref={shadowRef}
+        args={[SHARED_GEOMETRIES.agentShadowDisc, SHARED_MATERIALS.contactShadow, MAX_AGENTS]}
+        frustumCulled={false}
+      />
+      <instancedMesh
+        ref={haloRef}
+        args={[SHARED_GEOMETRIES.agentHalo, materials.halo, MAX_AGENTS]}
+        frustumCulled={false}
+      />
+      <instancedMesh
+        ref={legsRef}
+        args={[SHARED_GEOMETRIES.agentLeg, SHARED_MATERIALS.agentPants, MAX_AGENTS * 2]}
+        frustumCulled={false}
+      />
+      <instancedMesh
+        ref={torsoRef}
+        args={[SHARED_GEOMETRIES.agentTorso, materials.jacket, MAX_AGENTS]}
+        frustumCulled={false}
+        castShadow
+      />
+      <instancedMesh
+        ref={collarRef}
+        args={[SHARED_GEOMETRIES.agentCollar, SHARED_MATERIALS.agentCollar, MAX_AGENTS]}
+        frustumCulled={false}
+      />
+      <instancedMesh
+        ref={armsRef}
+        args={[SHARED_GEOMETRIES.agentArm, materials.jacket, MAX_AGENTS * 2]}
+        frustumCulled={false}
+      />
+      <instancedMesh
+        ref={headRef}
+        args={[SHARED_GEOMETRIES.agentHead, SHARED_MATERIALS.agentSkin, MAX_AGENTS]}
+        frustumCulled={false}
+        castShadow
+      />
+      <instancedMesh
+        ref={hairRef}
+        args={[SHARED_GEOMETRIES.agentHairCap, materials.hair, MAX_AGENTS]}
+        frustumCulled={false}
+      />
+      <instancedMesh
+        ref={badgeRef}
+        args={[SHARED_GEOMETRIES.agentBadge, materials.badge, MAX_AGENTS]}
+        frustumCulled={false}
+      />
+      <instancedMesh
+        ref={hitRef}
+        args={[hitBoxGeo, materials.hit, MAX_AGENTS]}
+        frustumCulled={false}
+        onClick={(e) => {
+          if (e.delta > 5) return;
+          e.stopPropagation();
+          const ag = agentsRef.current[e.instanceId];
+          if (ag) onSelectAgent?.(ag);
+        }}
+        onPointerOver={(e) => {
+          e.stopPropagation();
+          document.body.style.cursor = "pointer";
+        }}
+        onPointerOut={() => {
+          document.body.style.cursor = "auto";
+        }}
+      />
     </group>
   );
 }

@@ -1,5 +1,12 @@
 import * as THREE from "three";
 
+export const ATMOSPHERE_STATE = {
+  lampsK: 0,
+  windowsK: 0,
+  eiffelK: 0,
+  starsK: 0,
+};
+
 /**
  * Procedural French Oak Herringbone Parquet texture for building interiors.
  */
@@ -103,46 +110,57 @@ function createMansardRoofTexture() {
 }
 
 /**
- * Detailed Haussmannian background skyline facade (windows, cornices, Juliet balconies).
+ * Detailed Haussmannian background skyline facade (windows, cornices, Juliet balconies)
+ * plus matching night window emissive mask (~70% lit).
  */
-function createSkylineFacadeTexture() {
+function createSkylineFacadeTextures() {
   const canvas = document.createElement("canvas");
   canvas.width = 256;
   canvas.height = 256;
   const ctx = canvas.getContext("2d");
 
+  const maskCanvas = document.createElement("canvas");
+  maskCanvas.width = 256;
+  maskCanvas.height = 256;
+  const mctx = maskCanvas.getContext("2d");
+
   ctx.fillStyle = "#f1e7d4";
   ctx.fillRect(0, 0, 256, 256);
+  mctx.fillStyle = "#000000";
+  mctx.fillRect(0, 0, 256, 256);
 
-  // Subtle vertical pilasters
   ctx.fillStyle = "rgba(255, 250, 240, 0.5)";
   for (let x = 0; x < 256; x += 64) {
     ctx.fillRect(x, 0, 8, 256);
   }
 
-  // 4 floors of Parisian windows + cornices
   for (let floor = 0; floor < 4; floor += 1) {
     const y = floor * 60 + 14;
-    // Stone floor cornice
     ctx.fillStyle = "#dfd2b9";
     ctx.fillRect(0, floor * 60 + 4, 256, 4);
 
     for (let col = 0; col < 4; col += 1) {
       const wx = col * 64 + 18;
-      // Cream window frame
       ctx.fillStyle = "#fbf6ea";
       ctx.fillRect(wx - 3, y - 3, 34, 44);
-      // Sky-tinted reflective glass
       const glassGrad = ctx.createLinearGradient(wx, y, wx, y + 38);
       glassGrad.addColorStop(0, "#7ab8e3");
       glassGrad.addColorStop(1, "#4d7fa6");
       ctx.fillStyle = glassGrad;
       ctx.fillRect(wx, y, 28, 38);
-      // Center French window mullion
+
+      const isLit = (floor * 7 + col * 3) % 10 < 7;
+      if (isLit) {
+        mctx.fillStyle = "#ffd28a";
+        mctx.fillRect(wx, y, 28, 38);
+        mctx.fillStyle = "#000000";
+        mctx.fillRect(wx + 13, y, 2, 38);
+        mctx.fillRect(wx, y + 18, 28, 2);
+      }
+
       ctx.fillStyle = "#f6efe0";
       ctx.fillRect(wx + 13, y, 2, 38);
       ctx.fillRect(wx, y + 18, 28, 2);
-      // Wrought-iron Juliet balcony rail
       ctx.fillStyle = "#2b3544";
       ctx.fillRect(wx - 3, y + 29, 34, 2);
       ctx.fillRect(wx - 3, y + 36, 34, 2);
@@ -152,10 +170,15 @@ function createSkylineFacadeTexture() {
     }
   }
 
-  const tex = new THREE.CanvasTexture(canvas);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.anisotropy = 4;
-  return tex;
+  const map = new THREE.CanvasTexture(canvas);
+  map.colorSpace = THREE.SRGBColorSpace;
+  map.anisotropy = 4;
+
+  const emissiveMap = new THREE.CanvasTexture(maskCanvas);
+  emissiveMap.colorSpace = THREE.SRGBColorSpace;
+  emissiveMap.anisotropy = 4;
+
+  return { map, emissiveMap };
 }
 
 /**
@@ -216,7 +239,7 @@ function createParkGrassTexture() {
 }
 
 /**
- * Shimmering sunlit River Seine water texture (offset animated in ParisEnvironment).
+ * Shimmering River Seine water texture.
  */
 function createSeineWaterTexture() {
   const canvas = document.createElement("canvas");
@@ -247,13 +270,49 @@ function createSeineWaterTexture() {
   return tex;
 }
 
+/**
+ * Additive Seine water ripple streaks texture (white streaks on black).
+ */
+function createSeineStreakTexture() {
+  const canvas = document.createElement("canvas");
+  canvas.width = 256;
+  canvas.height = 128;
+  const ctx = canvas.getContext("2d");
+
+  ctx.fillStyle = "#000000";
+  ctx.fillRect(0, 0, 256, 128);
+
+  for (let i = 0; i < 55; i += 1) {
+    const rx = (i * 47) % 235;
+    const ry = (i * 29) % 122;
+    const len = 18 + (i % 4) * 10;
+    ctx.fillStyle = i % 3 === 0 ? "rgba(255,255,255,0.85)" : "rgba(200,235,255,0.5)";
+    ctx.fillRect(rx, ry, len, 2);
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(12, 1);
+  tex.anisotropy = 4;
+  return tex;
+}
+
 const parquetTexture = createParquetTexture();
 const limestoneTexture = createLimestoneTexture();
 const mansardRoofTexture = createMansardRoofTexture();
-const skylineFacadeTexture = createSkylineFacadeTexture();
+const skylineTextures = createSkylineFacadeTextures();
 const cobblestoneTexture = createCobblestoneTexture();
 const parkGrassTexture = createParkGrassTexture();
 export const seineWaterTexture = createSeineWaterTexture();
+export const seineStreakTexture = createSeineStreakTexture();
+
+export const cloudMaterial = new THREE.MeshBasicMaterial({
+  color: "#ffffff",
+  transparent: true,
+  opacity: 0.8,
+  depthWrite: false,
+});
 
 export const SHARED_MATERIALS = {
   limestoneWall: new THREE.MeshStandardMaterial({
@@ -277,7 +336,10 @@ export const SHARED_MATERIALS = {
     metalness: 0.24,
   }),
   skylineFacade: new THREE.MeshStandardMaterial({
-    map: skylineFacadeTexture,
+    map: skylineTextures.map,
+    emissiveMap: skylineTextures.emissiveMap,
+    emissive: new THREE.Color("#ffd28a"),
+    emissiveIntensity: 0,
     roughness: 0.84,
     metalness: 0.06,
   }),
@@ -298,6 +360,8 @@ export const SHARED_MATERIALS = {
   }),
   windowGlass: new THREE.MeshStandardMaterial({
     color: "#7ec0ee",
+    emissive: new THREE.Color("#ffcc7a"),
+    emissiveIntensity: 0,
     roughness: 0.14,
     metalness: 0.42,
   }),
@@ -363,13 +427,15 @@ export const SHARED_MATERIALS = {
   }),
 };
 
-export const AGENT_HAIR_MATERIALS = [
+export const AGENT_HAIR_COLORS = [
   "#2b1d14",
   "#5a3b26",
   "#a97942",
   "#1f2937",
   "#7c3f2c",
-].map(
+];
+
+export const AGENT_HAIR_MATERIALS = AGENT_HAIR_COLORS.map(
   (color) =>
     new THREE.MeshStandardMaterial({
       color,
@@ -433,6 +499,66 @@ export function getAgentJacketMaterial(color) {
     );
   }
   return agentJacketCache.get(color);
+}
+
+/**
+ * Render an Academy stand board or laptop screen texture (512x320) with wrapping.
+ */
+export function makeBoardTexture({
+  title = "",
+  lines = [],
+  tag = "",
+  accent = "#2563eb",
+  bg = "#0f172a",
+}) {
+  const canvas = document.createElement("canvas");
+  canvas.width = 512;
+  canvas.height = 320;
+  const ctx = canvas.getContext("2d");
+
+  ctx.fillStyle = bg;
+  ctx.fillRect(0, 0, 512, 320);
+
+  ctx.strokeStyle = accent;
+  ctx.lineWidth = 6;
+  ctx.strokeRect(8, 8, 496, 304);
+
+  ctx.fillStyle = accent;
+  ctx.fillRect(14, 14, 484, 48);
+
+  ctx.fillStyle = "#ffffff";
+  ctx.font = '800 24px "Segoe UI", system-ui, sans-serif';
+  ctx.textAlign = "left";
+  ctx.textBaseline = "middle";
+  ctx.fillText(title, 26, 38, 340);
+
+  if (tag) {
+    ctx.fillStyle = "rgba(15, 23, 42, 0.85)";
+    ctx.beginPath();
+    ctx.roundRect(356, 22, 132, 32, 8);
+    ctx.fill();
+    ctx.fillStyle = "#fde68a";
+    ctx.font = '700 15px "Segoe UI", system-ui, sans-serif';
+    ctx.textAlign = "center";
+    ctx.fillText(tag, 422, 38, 122);
+  }
+
+  ctx.textAlign = "left";
+  let y = 94;
+  for (const item of lines.slice(0, 5)) {
+    const txt = typeof item === "string" ? item : item?.text || "";
+    const color = typeof item === "string" ? "#e2e8f0" : item?.color || "#e2e8f0";
+    ctx.fillStyle = color;
+    ctx.font = '600 20px "Segoe UI", system-ui, sans-serif';
+    ctx.fillText(txt.slice(0, 44), 26, y, 460);
+    y += 42;
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
+  tex.needsUpdate = true;
+  return tex;
 }
 
 export const SHARED_GEOMETRIES = {

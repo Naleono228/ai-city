@@ -1,11 +1,12 @@
-"""FastAPI server for Parisian AI City with live web search, memory, Mayor evolution,
-scheduled missions, XP leveling, and two-way Telegram integration.
+"""FastAPI server for Parisian AI City with 35 agents, relay pipelines,
+5-stage Academy training, LLM priority queue, dossier API, and Telegram bridge.
 """
 
 from __future__ import annotations
 
 from contextlib import asynccontextmanager
 import json
+import time
 from typing import Any
 
 from fastapi import FastAPI, HTTPException
@@ -14,6 +15,7 @@ from pydantic import BaseModel, Field
 
 from database import get_db, init_db, seed_db
 from engine import AICityEngine, BUILDING_METADATA, compute_agent_target
+from roster import skills_for
 
 engine = AICityEngine()
 
@@ -33,8 +35,8 @@ async def lifespan(_app: FastAPI):
 
 app = FastAPI(
     title="AI City Paris API",
-    description="Мультиагентная система с доступом к интернету, памятью, ИИ-Мэром и Telegram",
-    version="3.1.0",
+    description="Мультиагентная система (35 агентов) с 5-этапной Академией, командными эстафетами и ИИ-Мэром",
+    version="4.0.0",
     lifespan=lifespan,
 )
 
@@ -72,6 +74,10 @@ class CodeFixRequest(BaseModel):
     instruction: str = Field(..., min_length=2, max_length=500)
 
 
+class AcademyRunRequest(BaseModel):
+    agent_id: int | None = None
+
+
 @app.get("/api/health")
 async def health_check() -> dict[str, str]:
     return {"status": "ok"}
@@ -79,13 +85,13 @@ async def health_check() -> dict[str, str]:
 
 @app.get("/api/state")
 async def get_city_state() -> dict[str, Any]:
-    """Return full real-time state for the 3D scene, HUD, Academy memory, Mayor evolutions, and Messenger."""
+    """Return full real-time state for the 3D scene, HUD, Academy, relay pipelines, and Messenger."""
     async with get_db() as db:
         buildings_rows = await (
             await db.execute("SELECT id, name, x, z, color FROM buildings ORDER BY id ASC")
         ).fetchall()
         buildings = [dict(r) for r in buildings_rows]
-        buildings_by_id = {b["id"]: b for b in buildings}
+        buildings_by_id = {int(b["id"]): b for b in buildings}
 
         agents_rows = await (
             await db.execute(
@@ -100,6 +106,28 @@ async def get_city_state() -> dict[str, Any]:
             )
         ).fetchall()
 
+        raw_agents = [dict(r) for r in agents_rows]
+        agents_by_id = {int(a["id"]): a for a in raw_agents}
+
+        # Home station rank within each building (sorted by agent id, 0..6)
+        home_rank: dict[int, int] = {}
+        rank_counters: dict[int, int] = {}
+        for a in raw_agents:
+            bid = int(a["building_id"])
+            idx = rank_counters.get(bid, 0)
+            home_rank[int(a["id"])] = idx
+            rank_counters[bid] = idx + 1
+
+        active_academy_rows = await (
+            await db.execute(
+                "SELECT agent_id, stage, slot FROM academy_sessions WHERE status = 'active'"
+            )
+        ).fetchall()
+        academy_by_agent = {
+            int(r["agent_id"]): (int(r["stage"] or 1), int(r["slot"] or 0))
+            for r in active_academy_rows
+        }
+
         active_tasks_rows = await (
             await db.execute(
                 """
@@ -111,7 +139,7 @@ async def get_city_state() -> dict[str, Any]:
             )
         ).fetchall()
         current_task_by_agent = {
-            r["assigned_agent_id"]: {"id": r["id"], "title": r["title"], "status": r["status"]}
+            int(r["assigned_agent_id"]): {"id": r["id"], "title": r["title"], "status": r["status"]}
             for r in active_tasks_rows
         }
 
@@ -127,7 +155,7 @@ async def get_city_state() -> dict[str, Any]:
                 LEFT JOIN buildings b ON b.id = a.building_id
                 LEFT JOIN evolutions e ON e.id = m.evolution_id
                 ORDER BY m.id DESC
-                LIMIT 70
+                LIMIT 90
                 """
             )
         ).fetchall()
@@ -143,7 +171,7 @@ async def get_city_state() -> dict[str, Any]:
             m["can_rollback"] = bool(m.get("can_rollback"))
             messages.append(m)
             if m["agent_id"] is not None:
-                latest_msg_by_agent[m["agent_id"]] = {
+                latest_msg_by_agent[int(m["agent_id"])] = {
                     "id": m["id"],
                     "channel": m["channel"],
                     "text": m["text"],
@@ -151,12 +179,23 @@ async def get_city_state() -> dict[str, Any]:
                 }
 
         agents: list[dict[str, Any]] = []
-        for row in agents_rows:
-            agent = dict(row)
-            target_info = compute_agent_target(agent, buildings_by_id, engine._cafe_visitors)
+        for agent in raw_agents:
+            aid = int(agent["id"])
+            target_info = compute_agent_target(
+                agent,
+                buildings_by_id,
+                home_rank=home_rank,
+                cafe_visitors=engine._cafe_visitors,
+                academy_by_agent=academy_by_agent,
+            )
             agent.update(target_info)
-            agent["current_task"] = current_task_by_agent.get(agent["id"])
-            agent["latest_message"] = latest_msg_by_agent.get(agent["id"])
+            act = engine.get_activity(aid)
+            agent["live_kind"] = act["kind"]
+            agent["live_status"] = act["label"] or agent.get("live_status") or ""
+            agent["progress"] = act["progress"]
+            agent["skills"] = skills_for(agent["name"])
+            agent["current_task"] = current_task_by_agent.get(aid)
+            agent["latest_message"] = latest_msg_by_agent.get(aid)
             agents.append(agent)
 
         for b in buildings:
@@ -176,7 +215,7 @@ async def get_city_state() -> dict[str, Any]:
         tasks_rows = await (
             await db.execute(
                 """
-                SELECT t.id, t.title, t.assigned_agent_id, t.status, t.result,
+                SELECT t.id, t.title, t.assigned_agent_id, t.status, t.result, t.verdict,
                        a.name AS agent_name, b.name AS building_name
                 FROM tasks t
                 LEFT JOIN agents a ON a.id = t.assigned_agent_id
@@ -226,6 +265,12 @@ async def get_city_state() -> dict[str, Any]:
         ).fetchall()
         schedules = [dict(r) for r in schedules_rows]
 
+        pipelines = await engine.pipeline.active_pipelines_state(db)
+        academy_state = await engine.academy.state(db, agents_by_id)
+
+    now_ms = int(time.time() * 1000)
+    recent_handoffs = [h for h in engine.handoffs if h["ts"] >= now_ms - 20000]
+
     return {
         "mode": engine.mode,
         "tick_interval": engine.tick_seconds,
@@ -248,6 +293,9 @@ async def get_city_state() -> dict[str, Any]:
         "tasks": tasks,
         "lessons": lessons,
         "messages": messages,
+        "pipelines": pipelines,
+        "handoffs": recent_handoffs,
+        "academy": academy_state,
         "evolutions": evolutions,
         "evolution_quota": {
             "auto_used_today": auto_used_today,
@@ -262,6 +310,165 @@ async def get_city_state() -> dict[str, Any]:
     }
 
 
+@app.get("/api/agents/{agent_id}")
+async def get_agent_dossier(agent_id: int) -> dict[str, Any]:
+    """Return full agent dossier: profile, XP bar, recent tasks, learned rules, and Academy history."""
+    async with get_db() as db:
+        row = await (
+            await db.execute(
+                """
+                SELECT a.id, a.name, a.role, a.building_id, a.status, a.tasks_done,
+                       a.xp, a.level, a.live_status,
+                       b.name AS building_name, b.color AS color
+                FROM agents a
+                JOIN buildings b ON b.id = a.building_id
+                WHERE a.id = ?
+                """,
+                (agent_id,),
+            )
+        ).fetchone()
+        if not row:
+            raise HTTPException(status_code=404, detail="Агент не найден.")
+
+        ag = dict(row)
+        cur_task_row = await (
+            await db.execute(
+                """
+                SELECT id, title, status FROM tasks
+                WHERE assigned_agent_id = ? AND status IN ('in_progress', 'review')
+                ORDER BY id DESC LIMIT 1
+                """,
+                (agent_id,),
+            )
+        ).fetchone()
+
+        act = engine.get_activity(agent_id)
+        agent_payload = {
+            "id": int(ag["id"]),
+            "name": ag["name"],
+            "role": ag["role"],
+            "building_name": ag["building_name"],
+            "color": ag["color"],
+            "xp": int(ag["xp"] or 0),
+            "level": int(ag["level"] or 1),
+            "tasks_done": int(ag["tasks_done"] or 0),
+            "status": ag["status"],
+            "live_kind": act["kind"],
+            "live_status": act["label"] or ag.get("live_status") or "",
+            "progress": act["progress"],
+            "current_task": dict(cur_task_row) if cur_task_row else None,
+            "skills": skills_for(ag["name"]),
+        }
+
+        t_rows = await (
+            await db.execute(
+                """
+                SELECT id, title, status, verdict, finished_at, result
+                FROM tasks
+                WHERE assigned_agent_id = ?
+                ORDER BY id DESC
+                LIMIT 6
+                """,
+                (agent_id,),
+            )
+        ).fetchall()
+        recent_tasks = [
+            {
+                "id": int(r["id"]),
+                "title": r["title"],
+                "status": r["status"],
+                "verdict": r["verdict"] or ("ok" if r["status"] == "done" else ""),
+                "finished_at": r["finished_at"],
+                "result_excerpt": (r["result"] or "").strip()[:220],
+            }
+            for r in t_rows
+        ]
+
+        learned_rows = await (
+            await db.execute(
+                """
+                SELECT l.id AS lesson_id, l.insight, l.category, ar.learned_at, 'academy' AS via
+                FROM agent_rules ar
+                JOIN lessons l ON l.id = ar.lesson_id
+                WHERE ar.agent_id = ?
+                UNION ALL
+                SELECT l.id AS lesson_id, l.insight, l.category, l.created_at AS learned_at, 'authored' AS via
+                FROM lessons l
+                WHERE l.agent_id = ?
+                ORDER BY learned_at DESC, lesson_id DESC
+                LIMIT 20
+                """,
+                (agent_id, agent_id),
+            )
+        ).fetchall()
+        learned_rules: list[dict[str, Any]] = []
+        seen_lessons: set[int] = set()
+        for lr in learned_rows:
+            lid = int(lr["lesson_id"])
+            if lid in seen_lessons:
+                continue
+            seen_lessons.add(lid)
+            learned_rules.append(
+                {
+                    "lesson_id": lid,
+                    "insight": lr["insight"],
+                    "category": lr["category"],
+                    "learned_at": lr["learned_at"],
+                    "via": lr["via"],
+                }
+            )
+            if len(learned_rules) >= 10:
+                break
+
+        ac_rows = await (
+            await db.execute(
+                """
+                SELECT id, status, stage, solved, verified, trigger, case_tag, created_at
+                FROM academy_sessions
+                WHERE agent_id = ?
+                ORDER BY id DESC
+                LIMIT 5
+                """,
+                (agent_id,),
+            )
+        ).fetchall()
+        academy_history = [
+            {
+                "id": int(r["id"]),
+                "status": r["status"],
+                "stage": int(r["stage"] or 0),
+                "solved": int(r["solved"] or 0),
+                "verified": bool(r["verified"]),
+                "trigger": r["trigger"],
+                "case_tag": r["case_tag"],
+                "created_at": r["created_at"],
+            }
+            for r in ac_rows
+        ]
+
+    xp_val = int(ag["xp"] or 0)
+    return {
+        "agent": agent_payload,
+        "xp_in_level": xp_val % 100,
+        "next_level_xp": 100,
+        "recent_tasks": recent_tasks,
+        "learned_rules": learned_rules,
+        "academy": academy_history,
+    }
+
+
+@app.post("/api/academy/run")
+async def run_academy_exam(payload: AcademyRunRequest | None = None) -> dict[str, Any]:
+    """Manually enqueue a 5-stage Academy training session (obeying daily LLM quota)."""
+    req_agent_id = payload.agent_id if payload else None
+    async with get_db() as db:
+        res = await engine.academy.enqueue_manual(db, agent_id=req_agent_id, trigger="manual")
+        await db.commit()
+    if res.get("ok"):
+        engine._wake_event.set()
+    return res
+
+
 @app.post("/api/task", status_code=201)
 async def create_task(payload: CreateTaskRequest) -> dict[str, Any]:
     title = payload.title.strip()
@@ -270,6 +477,7 @@ async def create_task(payload: CreateTaskRequest) -> dict[str, Any]:
 
     async with get_db() as db:
         building_name = "Автовыбор"
+        target_building_id = payload.building_id
         if payload.building_id is not None:
             b_row = await (
                 await db.execute("SELECT id, name FROM buildings WHERE id = ?", (payload.building_id,))
@@ -282,7 +490,7 @@ async def create_task(payload: CreateTaskRequest) -> dict[str, Any]:
             a_row = await (
                 await db.execute(
                     """
-                    SELECT a.id, a.name, b.name AS building_name
+                    SELECT a.id, a.name, a.building_id, b.name AS building_name
                     FROM agents a
                     JOIN buildings b ON b.id = a.building_id
                     WHERE a.id = ?
@@ -293,28 +501,34 @@ async def create_task(payload: CreateTaskRequest) -> dict[str, Any]:
             if not a_row:
                 raise HTTPException(status_code=404, detail="Указанный агент не найден.")
             building_name = a_row["building_name"]
+            if target_building_id is None:
+                target_building_id = int(a_row["building_id"])
 
+        origin = "dossier" if payload.assigned_agent_id is not None else "city"
         cur = await db.execute(
-            "INSERT INTO tasks (title, assigned_agent_id, status, result) VALUES (?, ?, 'pending', NULL)",
-            (title, payload.assigned_agent_id),
+            """
+            INSERT INTO tasks (title, assigned_agent_id, status, result, building_id, origin, created_at)
+            VALUES (?, ?, 'pending', NULL, ?, ?, datetime('now'))
+            """,
+            (title, payload.assigned_agent_id, target_building_id, origin),
         )
         task_id = cur.lastrowid
         await db.commit()
 
         row = await (
             await db.execute(
-                "SELECT id, title, assigned_agent_id, status, result FROM tasks WHERE id = ?",
+                "SELECT id, title, assigned_agent_id, status, result, building_id, origin FROM tasks WHERE id = ?",
                 (task_id,),
             )
         ).fetchone()
 
-    engine.set_task_preferred_building(task_id, payload.building_id)
     engine.add_log(
         "new_task",
         f"Поступила новая цель: «{title}» ({building_name}).",
         agent="Диспетчер",
         building=building_name if building_name != "Автовыбор" else "Академия",
     )
+    engine._wake_event.set()
     return {"task": dict(row)}
 
 
@@ -331,7 +545,7 @@ async def send_chat_command(payload: ChatRequest) -> dict[str, Any]:
     text = payload.text.strip()
     if not text:
         raise HTTPException(status_code=422, detail="Сообщение не может быть пустым.")
-    return await engine.handle_user_chat(payload.channel.strip(), text, origin="city")
+    return await engine.handle_city_chat(payload.channel.strip(), text)
 
 
 @app.post("/api/evolution/run")
@@ -343,7 +557,7 @@ async def run_evolution() -> dict[str, Any]:
 
 @app.post("/api/fix")
 async def run_code_fix(payload: CodeFixRequest) -> dict[str, Any]:
-    """Apply a targeted project code edit via CODE_FIX_MODEL inside an isolated Git worktree."""
+    """Apply a targeted project code edit via WORKER_MODEL inside an isolated Git worktree."""
     report = await engine.trigger_code_fix(payload.instruction.strip())
     return {"evolution": report}
 
@@ -370,5 +584,5 @@ async def run_schedule(schedule_id: int) -> dict[str, Any]:
 async def incoming_external_command(payload: IncomingExternalRequest) -> dict[str, Any]:
     """Receive or simulate an external message routed via Chief AI Mayor."""
     origin = "telegram"
-    reply = await engine.handle_telegram_smart_message(payload.text.strip())
+    reply = await engine.handle_mayor_message(payload.text.strip(), origin=origin)
     return {"ok": True, "origin": origin, "reply": reply}
