@@ -1,6 +1,6 @@
 :root {
   color-scheme: light;
-  --sky-bg: #cfe7fb;
+  --sky-bg: #050814;
   --glass-bg: rgba(255, 255, 255, 0.72);
   --glass-strong: rgba(255, 255, 255, 0.84);
   --glass-track: rgba(15, 23, 42, 0.055);
@@ -611,6 +611,7 @@ body,
   padding: 6px 10px;
   border-radius: 11px;
   background: rgba(255, 255, 255, 0.95);
+  color: #0f172a;
   border: 2px solid var(--royal-blue);
   box-shadow: 0 8px 20px rgba(15, 23, 42, 0.16);
   display: flex;
@@ -639,7 +640,7 @@ body,
 .bubble-text {
   font-size: 11px;
   line-height: 1.28;
-  color: var(--text-dark);
+  color: #0f172a;
   display: -webkit-box;
   -webkit-line-clamp: 3;
   -webkit-box-orient: vertical;

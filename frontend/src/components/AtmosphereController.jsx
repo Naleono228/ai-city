@@ -2,14 +2,14 @@ import { useLayoutEffect, useRef } from "react";
 import { useFrame, useThree } from "@react-three/fiber";
 import * as THREE from "three";
 import { ATMOSPHERE_PRESETS } from "../scene/atmosphere";
-import { ATMOSPHERE_STATE, SHARED_MATERIALS, cloudMaterial } from "../scene/sharedAssets";
+import { ATMOSPHERE_STATE, SHARED_MATERIALS } from "../scene/sharedAssets";
 import { SEINE_WATER_MATERIAL, SKY_UNIFORMS } from "./ParisEnvironment";
 
 /**
- * Smoothly interpolates sky, fog, lighting, water tint, clouds, and night emissive intensities.
+ * Smoothly interpolates sky, fog, lighting, water tint, and night emissive intensities.
  */
 export default function AtmosphereController({
-  atmosphere = "morning",
+  atmosphere = "sunset",
   hemiRef,
   sunRef,
   fillRef,
@@ -17,29 +17,27 @@ export default function AtmosphereController({
   const { scene, gl } = useThree();
 
   const curRef = useRef({
-    bg: new THREE.Color(ATMOSPHERE_PRESETS.morning.bg),
-    fogColor: new THREE.Color(ATMOSPHERE_PRESETS.morning.fogColor),
-    fogNear: ATMOSPHERE_PRESETS.morning.fogNear,
-    fogFar: ATMOSPHERE_PRESETS.morning.fogFar,
-    hemiSky: new THREE.Color(ATMOSPHERE_PRESETS.morning.hemiSky),
-    hemiGround: new THREE.Color(ATMOSPHERE_PRESETS.morning.hemiGround),
-    hemiInt: ATMOSPHERE_PRESETS.morning.hemiInt,
-    sunColor: new THREE.Color(ATMOSPHERE_PRESETS.morning.sunColor),
-    sunInt: ATMOSPHERE_PRESETS.morning.sunInt,
-    sunPos: new THREE.Vector3(...ATMOSPHERE_PRESETS.morning.sunPos),
-    fillColor: new THREE.Color(ATMOSPHERE_PRESETS.morning.fillColor),
-    fillInt: ATMOSPHERE_PRESETS.morning.fillInt,
-    skyLow: new THREE.Color(ATMOSPHERE_PRESETS.morning.skyLow),
-    skyMid: new THREE.Color(ATMOSPHERE_PRESETS.morning.skyMid),
-    skyTop: new THREE.Color(ATMOSPHERE_PRESETS.morning.skyTop),
-    cloudColor: new THREE.Color(ATMOSPHERE_PRESETS.morning.cloudColor),
-    cloudOpacity: ATMOSPHERE_PRESETS.morning.cloudOpacity,
-    exposure: ATMOSPHERE_PRESETS.morning.exposure,
-    waterTint: new THREE.Color(ATMOSPHERE_PRESETS.morning.waterTint),
-    lampsK: 0,
-    windowsK: 0,
-    eiffelK: 0,
-    starsK: 0,
+    bg: new THREE.Color(ATMOSPHERE_PRESETS.sunset.bg),
+    fogColor: new THREE.Color(ATMOSPHERE_PRESETS.sunset.fogColor),
+    fogNear: ATMOSPHERE_PRESETS.sunset.fogNear,
+    fogFar: ATMOSPHERE_PRESETS.sunset.fogFar,
+    hemiSky: new THREE.Color(ATMOSPHERE_PRESETS.sunset.hemiSky),
+    hemiGround: new THREE.Color(ATMOSPHERE_PRESETS.sunset.hemiGround),
+    hemiInt: ATMOSPHERE_PRESETS.sunset.hemiInt,
+    sunColor: new THREE.Color(ATMOSPHERE_PRESETS.sunset.sunColor),
+    sunInt: ATMOSPHERE_PRESETS.sunset.sunInt,
+    sunPos: new THREE.Vector3(...ATMOSPHERE_PRESETS.sunset.sunPos),
+    fillColor: new THREE.Color(ATMOSPHERE_PRESETS.sunset.fillColor),
+    fillInt: ATMOSPHERE_PRESETS.sunset.fillInt,
+    skyLow: new THREE.Color(ATMOSPHERE_PRESETS.sunset.skyLow),
+    skyMid: new THREE.Color(ATMOSPHERE_PRESETS.sunset.skyMid),
+    skyTop: new THREE.Color(ATMOSPHERE_PRESETS.sunset.skyTop),
+    exposure: ATMOSPHERE_PRESETS.sunset.exposure,
+    waterTint: new THREE.Color(ATMOSPHERE_PRESETS.sunset.waterTint),
+    lampsK: ATMOSPHERE_PRESETS.sunset.lampsK,
+    windowsK: ATMOSPHERE_PRESETS.sunset.windowsK,
+    eiffelK: ATMOSPHERE_PRESETS.sunset.eiffelK,
+    starsK: ATMOSPHERE_PRESETS.sunset.starsK,
   });
 
   const targetColorsRef = useRef({
@@ -53,12 +51,11 @@ export default function AtmosphereController({
     skyLow: new THREE.Color(),
     skyMid: new THREE.Color(),
     skyTop: new THREE.Color(),
-    cloudColor: new THREE.Color(),
     waterTint: new THREE.Color(),
   });
 
   useLayoutEffect(() => {
-    const preset = ATMOSPHERE_PRESETS[atmosphere] || ATMOSPHERE_PRESETS.morning;
+    const preset = ATMOSPHERE_PRESETS[atmosphere] || ATMOSPHERE_PRESETS.sunset;
     const c = curRef.current;
     c.bg.set(preset.bg);
     c.fogColor.set(preset.fogColor);
@@ -75,8 +72,6 @@ export default function AtmosphereController({
     c.skyLow.set(preset.skyLow);
     c.skyMid.set(preset.skyMid);
     c.skyTop.set(preset.skyTop);
-    c.cloudColor.set(preset.cloudColor);
-    c.cloudOpacity = preset.cloudOpacity;
     c.exposure = preset.exposure;
     c.waterTint.set(preset.waterTint);
     c.lampsK = preset.lampsK;
@@ -96,7 +91,7 @@ export default function AtmosphereController({
   useFrame((_, delta) => {
     const dt = Math.min(delta, 0.05);
     const k = 1 - Math.exp(-dt * 2.5);
-    const preset = ATMOSPHERE_PRESETS[atmosphere] || ATMOSPHERE_PRESETS.morning;
+    const preset = ATMOSPHERE_PRESETS[atmosphere] || ATMOSPHERE_PRESETS.sunset;
     const cur = curRef.current;
     const tc = targetColorsRef.current;
 
@@ -110,7 +105,6 @@ export default function AtmosphereController({
     tc.skyLow.set(preset.skyLow);
     tc.skyMid.set(preset.skyMid);
     tc.skyTop.set(preset.skyTop);
-    tc.cloudColor.set(preset.cloudColor);
     tc.waterTint.set(preset.waterTint);
 
     cur.bg.lerp(tc.bg, k);
@@ -128,8 +122,6 @@ export default function AtmosphereController({
     cur.skyLow.lerp(tc.skyLow, k);
     cur.skyMid.lerp(tc.skyMid, k);
     cur.skyTop.lerp(tc.skyTop, k);
-    cur.cloudColor.lerp(tc.cloudColor, k);
-    cur.cloudOpacity = THREE.MathUtils.lerp(cur.cloudOpacity, preset.cloudOpacity, k);
     cur.exposure = THREE.MathUtils.lerp(cur.exposure, preset.exposure, k);
     cur.waterTint.lerp(tc.waterTint, k);
     cur.lampsK = THREE.MathUtils.lerp(cur.lampsK, preset.lampsK, k);
@@ -165,14 +157,12 @@ export default function AtmosphereController({
     SKY_UNIFORMS.uMid.value.copy(cur.skyMid);
     SKY_UNIFORMS.uTop.value.copy(cur.skyTop);
 
-    cloudMaterial.color.copy(cur.cloudColor);
-    cloudMaterial.opacity = cur.cloudOpacity;
-
     gl.toneMappingExposure = cur.exposure;
     SEINE_WATER_MATERIAL.color.copy(cur.waterTint);
 
-    SHARED_MATERIALS.windowGlass.emissiveIntensity = cur.windowsK * 0.85;
-    SHARED_MATERIALS.skylineFacade.emissiveIntensity = cur.windowsK * 0.8;
+    SHARED_MATERIALS.windowGlass.emissiveIntensity = cur.windowsK * 1.15;
+    SHARED_MATERIALS.skylineFacade.emissiveIntensity = cur.windowsK * 1.05;
+    SHARED_MATERIALS.skyscraperFacade.emissiveIntensity = cur.windowsK * 1.2;
 
     ATMOSPHERE_STATE.lampsK = cur.lampsK;
     ATMOSPHERE_STATE.windowsK = cur.windowsK;

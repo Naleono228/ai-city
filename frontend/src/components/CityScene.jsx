@@ -4,7 +4,7 @@ import * as THREE from "three";
 import { ATMOSPHERE_STATE } from "../scene/sharedAssets";
 import AtmosphereController from "./AtmosphereController";
 import ParisEnvironment from "./ParisEnvironment";
-import EiffelTower from "./EiffelTower";
+import MayorStatue from "./MayorStatue";
 import HaussmannBuilding from "./HaussmannBuilding";
 import AgentFigures from "./AgentFigures";
 import HandoffPulses from "./HandoffPulses";
@@ -33,7 +33,7 @@ function CutawayInteriorLight({ cutawayBuilding }) {
 }
 
 /**
- * Parisian 3D city scene with dynamic day/sunset/night atmosphere, instanced 35-agent crowd,
+ * Parisian 3D city scene with dynamic sunset/night atmosphere, instanced 35-agent crowd,
  * 5-stage Academy stands, Cafe terrace, and glowing handoff pulses tuned for 60+ FPS.
  */
 export default function CityScene({
@@ -44,7 +44,7 @@ export default function CityScene({
   stats = {},
   academy = null,
   handoffs = [],
-  atmosphere = "night",
+  atmosphere = "sunset",
   simulation = { speed: 1, paused: false },
   viewMode,
   selectedAgentId,
@@ -94,7 +94,7 @@ export default function CityScene({
           toneMapping: THREE.ACESFilmicToneMapping,
           toneMappingExposure: 1.05,
         }}
-        camera={{ position: [12, 58, 86], fov: 40, near: 0.5, far: 280 }}
+        camera={{ position: [14, 62, 96], fov: 40, near: 0.5, far: 360 }}
       >
         <AtmosphereController
           atmosphere={atmosphere}
@@ -103,28 +103,28 @@ export default function CityScene({
           fillRef={fillRef}
         />
 
-        <hemisphereLight ref={hemiRef} args={["#eef7ff", "#cbb898", 1.0]} />
+        <hemisphereLight ref={hemiRef} args={["#c4b5fd", "#78493c", 1.45]} />
         <directionalLight
           ref={sunRef}
-          position={[36, 54, 34]}
-          intensity={1.72}
-          color="#fff9eb"
+          position={[-42, 54, 40]}
+          intensity={1.65}
+          color="#fdba74"
           castShadow
           shadow-mapSize={isNarrow ? [1024, 1024] : [2048, 2048]}
           shadow-camera-near={10}
-          shadow-camera-far={165}
-          shadow-camera-left={-54}
-          shadow-camera-right={54}
-          shadow-camera-top={54}
-          shadow-camera-bottom={-54}
+          shadow-camera-far={220}
+          shadow-camera-left={-66}
+          shadow-camera-right={66}
+          shadow-camera-top={66}
+          shadow-camera-bottom={-66}
           shadow-bias={-0.0004}
           shadow-normalBias={0.04}
         />
-        <directionalLight ref={fillRef} position={[-30, 24, -25]} intensity={0.42} color="#cde7ff" />
+        <directionalLight ref={fillRef} position={[38, 28, 32]} intensity={0.8} color="#7dd3fc" />
         <CutawayInteriorLight cutawayBuilding={cutawayBuilding} />
 
         <ParisEnvironment />
-        <EiffelTower stats={stats} onSelectMayor={onSelectMayor} />
+        <MayorStatue stats={stats} onSelectMayor={onSelectMayor} />
 
         {buildings.map((building) => (
           <HaussmannBuilding

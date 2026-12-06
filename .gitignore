@@ -1,4 +1,6 @@
 .env
+.env.*
+!.env.example
 backend/.venv/
 backend/__pycache__/
 backend/city.db
@@ -6,3 +8,16 @@ backend/.env
 frontend/node_modules/
 frontend/dist/
 .evo-worktree/
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+__pycache__/
+*.pyc
+.venv/
+venv/
+node_modules/
+dist/
+*.log

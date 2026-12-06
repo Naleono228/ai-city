@@ -74,3 +74,33 @@ class NaokiBridgeClient:
             payload={"filename": filename, "content": content},
             timeout=10.0,
         )
+
+    async def get_screenshot_bytes(self) -> tuple[bool, bytes | str]:
+        if not self.token:
+            return False, "BRIDGE_SECRET_TOKEN не задан в backend/.env"
+        url = f"{self.base_url}/bridge/screenshot-image"
+        try:
+            async with httpx.AsyncClient(timeout=15.0) as client:
+                resp = await client.get(url, headers=self._headers())
+            if resp.status_code >= 400:
+                return False, f"Ошибка скриншота (HTTP {resp.status_code})"
+            return True, resp.content
+        except Exception as exc:
+            logger.warning("Naoki bridge screenshot-image failed: %s", exc)
+            return False, f"Мост Наоки 2.0 недоступен ({exc})"
+
+    async def run_pc_command(self, action: str, target: str = "") -> dict[str, Any]:
+        return await self._request(
+            "POST",
+            "/bridge/pc-command",
+            payload={"action": action, "target": target},
+            timeout=12.0,
+        )
+
+    async def jarvis_interact(self, payload: dict[str, Any]) -> dict[str, Any]:
+        return await self._request(
+            "POST",
+            "/bridge/jarvis",
+            payload=payload,
+            timeout=75.0,
+        )

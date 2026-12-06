@@ -3,12 +3,13 @@ import { useFrame } from "@react-three/fiber";
 import * as THREE from "three";
 import { PARIS_BUILDINGS } from "../scene/pathfinding";
 import { getCyberAccent } from "../scene/sharedAssets";
+import { getTowerCrownY } from "./HaussmannBuilding";
+import { MAYOR_CORE_POS } from "./MayorStatue";
 
 const MAX_PULSES = 18;
 const TRAIL_LEN = 6;
 const TOTAL_INSTANCES = MAX_PULSES * TRAIL_LEN;
 const PULSE_DURATION = 1.65;
-const MAYOR_CORE_POS = new THREE.Vector3(0, 26.8, 0);
 
 function resolveAnchor(agentId, buildingName, agentPositionsRef) {
   if (agentId != null) {
@@ -22,7 +23,7 @@ function resolveAnchor(agentId, buildingName, agentPositionsRef) {
   }
   const b = PARIS_BUILDINGS[buildingName];
   if (b) {
-    return new THREE.Vector3(b.x, 8.8, b.z);
+    return new THREE.Vector3(b.x, getTowerCrownY(buildingName), b.z);
   }
   return MAYOR_CORE_POS.clone();
 }
@@ -37,7 +38,7 @@ function makeArcCtrl(from, to, lift = 5.5) {
 }
 
 /**
- * Persistent semi-transparent energy arcs from the Mayor Core (0, 26.8, 0) to all 5 districts
+ * Persistent semi-transparent energy arcs from the Mayor Core (0, 35.0, 0) to all 5 skyscraper crowns
  * plus animated glowing data packets for handoffs, tasks, rules, and ambient telemetry.
  */
 export default function HandoffPulses({
@@ -57,7 +58,7 @@ export default function HandoffPulses({
 
   const energyArcs = useMemo(() => {
     return Object.entries(PARIS_BUILDINGS).map(([name, meta]) => {
-      const to = new THREE.Vector3(meta.x, 8.8, meta.z);
+      const to = new THREE.Vector3(meta.x, getTowerCrownY(name), meta.z);
       const ctrl = makeArcCtrl(MAYOR_CORE_POS, to, 4.5);
       const curve = new THREE.QuadraticBezierCurve3(MAYOR_CORE_POS.clone(), ctrl, to);
       const geo = new THREE.TubeGeometry(curve, 26, 0.06, 6, false);
@@ -65,7 +66,7 @@ export default function HandoffPulses({
       const mat = new THREE.MeshBasicMaterial({
         color,
         transparent: true,
-        opacity: 0.28,
+        opacity: 0.22,
         blending: THREE.AdditiveBlending,
         depthWrite: false,
         toneMapped: false,
@@ -156,7 +157,7 @@ export default function HandoffPulses({
       const bName = t.building_name || "Академия";
       const meta = PARIS_BUILDINGS[bName];
       if (!meta) continue;
-      const deptPos = new THREE.Vector3(meta.x, 8.8, meta.z);
+      const deptPos = new THREE.Vector3(meta.x, getTowerCrownY(bName), meta.z);
       const accent = getCyberAccent(bName);
       if (t.status === "done") {
         // Report travels from district back up to Mayor Core
@@ -172,9 +173,9 @@ export default function HandoffPulses({
       seenLessonsRef.current.add(l.id);
       const bName = l.building_name || l.category || "Академия";
       const meta = PARIS_BUILDINGS[bName] || PARIS_BUILDINGS["Академия"];
-      const deptPos = new THREE.Vector3(meta.x, 8.8, meta.z);
+      const deptPos = new THREE.Vector3(meta.x, getTowerCrownY(bName), meta.z);
       const acadMeta = PARIS_BUILDINGS["Академия"];
-      const acadPos = new THREE.Vector3(acadMeta.x, 8.8, acadMeta.z);
+      const acadPos = new THREE.Vector3(acadMeta.x, getTowerCrownY("Академия"), acadMeta.z);
       pushPulse(deptPos, makeArcCtrl(deptPos, acadPos, 4.5), acadPos, "#22d3ee");
     }
   }, [handoffs, tasks, lessons, agentPositionsRef]);

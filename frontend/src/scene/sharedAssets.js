@@ -110,72 +110,109 @@ function createMansardRoofTexture() {
 }
 
 /**
- * Dark graphite Haussmannian skyline facade with neon cyan/magenta/amber night window mask.
+ * Architectural panoramic glass-and-graphite curtain wall textures (512x512, 12 floors x 8 bays).
+ * Emissive mask uses restrained cool white, icy cyan, and sparse warm amber office light strips.
  */
-function createSkylineFacadeTextures() {
+function createCurtainWallCanvases() {
+  const size = 512;
   const canvas = document.createElement("canvas");
-  canvas.width = 256;
-  canvas.height = 256;
+  canvas.width = size;
+  canvas.height = size;
   const ctx = canvas.getContext("2d");
 
   const maskCanvas = document.createElement("canvas");
-  maskCanvas.width = 256;
-  maskCanvas.height = 256;
+  maskCanvas.width = size;
+  maskCanvas.height = size;
   const mctx = maskCanvas.getContext("2d");
 
-  ctx.fillStyle = "#191f2e";
-  ctx.fillRect(0, 0, 256, 256);
+  ctx.fillStyle = "#1e293b";
+  ctx.fillRect(0, 0, size, size);
   mctx.fillStyle = "#000000";
-  mctx.fillRect(0, 0, 256, 256);
+  mctx.fillRect(0, 0, size, size);
 
-  ctx.fillStyle = "rgba(30, 41, 59, 0.55)";
-  for (let x = 0; x < 256; x += 64) {
-    ctx.fillRect(x, 0, 8, 256);
-  }
+  const floors = 12;
+  const cols = 8;
+  const colW = size / cols;
 
-  const neonPal = ["#38bdf8", "#a855f7", "#f472b6", "#fbbf24"];
-  for (let floor = 0; floor < 4; floor += 1) {
-    const y = floor * 60 + 14;
-    ctx.fillStyle = "#2b354b";
-    ctx.fillRect(0, floor * 60 + 4, 256, 4);
+  for (let floor = 0; floor < floors; floor += 1) {
+    const y0 = Math.round((floor * size) / floors);
+    const y1 = Math.round(((floor + 1) * size) / floors);
+    const rowH = y1 - y0;
+    const spandrelH = 10;
+    const glassY = y0 + spandrelH;
+    const glassH = Math.max(8, rowH - spandrelH - 2);
 
-    for (let col = 0; col < 4; col += 1) {
-      const wx = col * 64 + 18;
+    // Structural floor slab & spandrel metallic band (blue-graphite steel)
+    ctx.fillStyle = "#1e293b";
+    ctx.fillRect(0, y0, size, spandrelH);
+    ctx.fillStyle = "#273449";
+    ctx.fillRect(0, y0 + spandrelH - 3, size, 2);
+
+    for (let col = 0; col < cols; col += 1) {
+      const x0 = col * colW;
+      const paneX = x0 + 3;
+      const paneW = colW - 6;
+
+      // Subtle steel mullion edge
       ctx.fillStyle = "#334155";
-      ctx.fillRect(wx - 3, y - 3, 34, 44);
-      const glassGrad = ctx.createLinearGradient(wx, y, wx, y + 38);
-      glassGrad.addColorStop(0, "#1e3a5f");
-      glassGrad.addColorStop(1, "#0f172a");
+      ctx.fillRect(x0 + 2, glassY, 1, glassH);
+
+      // Tinted reflective panoramic glass
+      const glassGrad = ctx.createLinearGradient(paneX, glassY, paneX, glassY + glassH);
+      glassGrad.addColorStop(0, "#17253a");
+      glassGrad.addColorStop(0.55, "#243956");
+      glassGrad.addColorStop(1, "#182942");
       ctx.fillStyle = glassGrad;
-      ctx.fillRect(wx, y, 28, 38);
+      ctx.fillRect(paneX, glassY, paneW, glassH);
 
-      const isLit = (floor * 7 + col * 3) % 10 < 7;
-      if (isLit) {
-        mctx.fillStyle = neonPal[(floor + col) % neonPal.length];
-        mctx.fillRect(wx, y, 28, 38);
-        mctx.fillStyle = "#000000";
-        mctx.fillRect(wx + 13, y, 2, 38);
-        mctx.fillRect(wx, y + 18, 28, 2);
-      }
+      // Subtle horizontal reflection glint
+      ctx.fillStyle = "rgba(186, 230, 253, 0.12)";
+      ctx.fillRect(paneX, glassY + 3, paneW, 3);
 
-      ctx.fillStyle = "#475569";
-      ctx.fillRect(wx + 13, y, 2, 38);
-      ctx.fillRect(wx, y + 18, 28, 2);
-      ctx.fillStyle = "#0f172a";
-      ctx.fillRect(wx - 3, y + 29, 34, 2);
-      ctx.fillRect(wx - 3, y + 36, 34, 2);
-      for (let bx = wx; bx < wx + 30; bx += 6) {
-        ctx.fillRect(bx, y + 29, 2, 9);
+      // Restrained office illumination (cool white, icy cyan, sparse warm amber)
+      const hash = (floor * 37 + col * 53 + floor * col * 11 + 7) % 100;
+      if (hash < 36) {
+        const toneIdx = hash % 10;
+        let stripCol;
+        let paneCol;
+        if (toneIdx < 5) {
+          stripCol = "rgba(219, 234, 254, 0.80)";
+          paneCol = "rgba(203, 213, 225, 0.22)";
+        } else if (toneIdx < 8) {
+          stripCol = "rgba(103, 232, 249, 0.72)";
+          paneCol = "rgba(125, 211, 252, 0.17)";
+        } else {
+          stripCol = "rgba(245, 158, 11, 0.72)";
+          paneCol = "rgba(217, 119, 6, 0.18)";
+        }
+        mctx.fillStyle = paneCol;
+        mctx.fillRect(paneX + 1, glassY + 2, paneW - 2, glassH - 4);
+        mctx.fillStyle = stripCol;
+        mctx.fillRect(paneX + 2, glassY + 3, paneW - 4, 3);
+      } else if (hash < 52) {
+        // Ultra-subtle dim ceiling strip for continuous architectural horizon lines
+        mctx.fillStyle = "rgba(186, 230, 253, 0.18)";
+        mctx.fillRect(paneX + 2, glassY + 3, paneW - 4, 2);
       }
     }
   }
 
+  return { canvas, maskCanvas };
+}
+
+function makeRepeatedCanvasTextures({ canvas, maskCanvas }, repeatX = 1, repeatY = 1) {
   const map = new THREE.CanvasTexture(canvas);
   map.colorSpace = THREE.SRGBColorSpace;
+  map.wrapS = THREE.RepeatWrapping;
+  map.wrapT = THREE.RepeatWrapping;
+  map.repeat.set(repeatX, repeatY);
   map.anisotropy = 4;
 
   const emissiveMap = new THREE.CanvasTexture(maskCanvas);
   emissiveMap.colorSpace = THREE.SRGBColorSpace;
+  emissiveMap.wrapS = THREE.RepeatWrapping;
+  emissiveMap.wrapT = THREE.RepeatWrapping;
+  emissiveMap.repeat.set(repeatX, repeatY);
   emissiveMap.anisotropy = 4;
 
   return { map, emissiveMap };
@@ -190,10 +227,10 @@ function createCobblestoneTexture() {
   canvas.height = 256;
   const ctx = canvas.getContext("2d");
 
-  ctx.fillStyle = "#151923";
+  ctx.fillStyle = "#1e293b";
   ctx.fillRect(0, 0, 256, 256);
 
-  const shades = ["#151923", "#1a202e", "#1e2536", "#171c28"];
+  const shades = ["#1e293b", "#243146", "#2c3a52", "#222e42"];
   for (let y = 0; y < 256; y += 16) {
     const shift = ((y / 16) % 2) * 12;
     for (let x = -16; x < 256; x += 24) {
@@ -212,7 +249,7 @@ function createCobblestoneTexture() {
 }
 
 /**
- * Deep emerald cyberpunk garden lawn stripes texture.
+ * Muted deep forest-slate cyberpunk garden lawn stripes texture.
  */
 function createParkGrassTexture() {
   const canvas = document.createElement("canvas");
@@ -221,11 +258,11 @@ function createParkGrassTexture() {
   const ctx = canvas.getContext("2d");
 
   for (let x = 0; x < 256; x += 32) {
-    ctx.fillStyle = (x / 32) % 2 === 0 ? "#154c2d" : "#185a35";
+    ctx.fillStyle = (x / 32) % 2 === 0 ? "#16382d" : "#1c4538";
     ctx.fillRect(x, 0, 32, 256);
   }
-  ctx.fillStyle = "rgba(52, 211, 153, 0.08)";
-  for (let i = 0; i < 180; i += 1) {
+  ctx.fillStyle = "rgba(45, 95, 76, 0.22)";
+  for (let i = 0; i < 140; i += 1) {
     ctx.fillRect((i * 73) % 256, (i * 137) % 256, 3, 3);
   }
 
@@ -239,7 +276,7 @@ function createParkGrassTexture() {
 }
 
 /**
- * Deep cyber-teal River Seine water texture.
+ * Deep obsidian-violet & gold techno-magic canyon floor texture.
  */
 function createSeineWaterTexture() {
   const canvas = document.createElement("canvas");
@@ -248,17 +285,37 @@ function createSeineWaterTexture() {
   const ctx = canvas.getContext("2d");
 
   const grad = ctx.createLinearGradient(0, 0, 0, 128);
-  grad.addColorStop(0, "#082f49");
-  grad.addColorStop(0.5, "#0e7490");
-  grad.addColorStop(1, "#082f49");
+  grad.addColorStop(0, "#070412");
+  grad.addColorStop(0.5, "#170b33");
+  grad.addColorStop(1, "#070412");
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, 256, 128);
 
-  ctx.fillStyle = "rgba(34, 211, 238, 0.34)";
-  for (let i = 0; i < 42; i += 1) {
-    const rx = (i * 59) % 240;
-    const ry = (i * 31) % 120;
-    ctx.fillRect(rx, ry, 24 + (i % 3) * 10, 2);
+  // Subtle geometric arcane grid conduits
+  ctx.strokeStyle = "rgba(139, 92, 246, 0.28)";
+  ctx.lineWidth = 1.5;
+  for (let y = 16; y < 128; y += 24) {
+    ctx.beginPath();
+    ctx.moveTo(0, y);
+    ctx.lineTo(256, y);
+    ctx.stroke();
+  }
+  for (let x = 0; x < 256; x += 32) {
+    ctx.beginPath();
+    ctx.moveTo(x, 0);
+    ctx.lineTo(x + 16, 64);
+    ctx.lineTo(x, 128);
+    ctx.stroke();
+  }
+
+  // Luminous violet & warm gold circuit filaments
+  for (let i = 0; i < 38; i += 1) {
+    const rx = (i * 61) % 236;
+    const ry = 8 + ((i * 37) % 112);
+    const w = 18 + (i % 4) * 12;
+    ctx.fillStyle =
+      i % 3 === 0 ? "rgba(245, 158, 11, 0.55)" : "rgba(168, 85, 247, 0.45)";
+    ctx.fillRect(rx, ry, w, 2);
   }
 
   const tex = new THREE.CanvasTexture(canvas);
@@ -271,7 +328,7 @@ function createSeineWaterTexture() {
 }
 
 /**
- * Additive turquoise-neon Seine water ripple streaks texture.
+ * Additive violet & gold techno-magic data-stream texture on black background.
  */
 function createSeineStreakTexture() {
   const canvas = document.createElement("canvas");
@@ -282,18 +339,246 @@ function createSeineStreakTexture() {
   ctx.fillStyle = "#000000";
   ctx.fillRect(0, 0, 256, 128);
 
-  for (let i = 0; i < 65; i += 1) {
-    const rx = (i * 47) % 235;
-    const ry = (i * 29) % 122;
-    const len = 20 + (i % 4) * 10;
-    ctx.fillStyle = i % 3 === 0 ? "rgba(34, 211, 238, 0.9)" : "rgba(103, 232, 249, 0.65)";
+  for (let i = 0; i < 72; i += 1) {
+    const rx = (i * 47) % 232;
+    const ry = 4 + ((i * 29) % 118);
+    const len = 18 + (i % 5) * 11;
+    const isGold = i % 3 === 0;
+    ctx.fillStyle = isGold ? "rgba(251, 191, 36, 0.92)" : "rgba(192, 132, 252, 0.85)";
     ctx.fillRect(rx, ry, len, 2);
+    // Bright leading data packet head
+    ctx.fillStyle = isGold ? "#fef3c7" : "#f3e8ff";
+    ctx.fillRect(rx + len - 3, ry - 0.5, 4, 3);
   }
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
   tex.repeat.set(12, 1);
+  tex.anisotropy = 4;
+  return tex;
+}
+
+/**
+ * Industrial loft exposed brick accent wall CanvasTexture (256x256).
+ */
+function createLoftBrickTexture() {
+  const canvas = document.createElement("canvas");
+  canvas.width = 256;
+  canvas.height = 256;
+  const ctx = canvas.getContext("2d");
+
+  ctx.fillStyle = "#2b211e";
+  ctx.fillRect(0, 0, 256, 256);
+
+  const brickTones = ["#7c3a27", "#8f4530", "#6e3222", "#9b4f38", "#5f2c20"];
+  const rowH = 16;
+  const colW = 36;
+  for (let r = 0; r < 16; r += 1) {
+    const shift = (r % 2) * (colW / 2);
+    for (let c = -1; c < 8; c += 1) {
+      const tone = brickTones[(r * 5 + c * 3 + 11) % brickTones.length];
+      ctx.fillStyle = tone;
+      ctx.fillRect(c * colW + shift + 1.5, r * rowH + 1.5, colW - 3, rowH - 3);
+      ctx.fillStyle = "rgba(255, 224, 194, 0.08)";
+      ctx.fillRect(c * colW + shift + 2, r * rowH + 2, colW - 4, 2);
+    }
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(4, 1.2);
+  tex.anisotropy = 4;
+  return tex;
+}
+
+/**
+ * Architectural warm-slate textured micro-cement loft wall CanvasTexture (256x256).
+ */
+function createConcretePlasterTexture() {
+  const canvas = document.createElement("canvas");
+  canvas.width = 256;
+  canvas.height = 256;
+  const ctx = canvas.getContext("2d");
+
+  ctx.fillStyle = "#364152";
+  ctx.fillRect(0, 0, 256, 256);
+
+  const patches = ["#3c485c", "#2f3949", "#424f64", "#333d4e"];
+  for (let i = 0; i < 160; i += 1) {
+    ctx.fillStyle = patches[i % patches.length];
+    ctx.fillRect((i * 53) % 240, (i * 97) % 240, 18 + (i % 14), 10 + (i % 8));
+  }
+  ctx.fillStyle = "rgba(15, 23, 42, 0.28)";
+  for (let y = 0; y < 256; y += 64) {
+    ctx.fillRect(0, y, 256, 2);
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(3, 1.2);
+  tex.anisotropy = 4;
+  return tex;
+}
+
+/**
+ * 512x512 glowing golden-violet geometric arcane sigil CanvasTexture.
+ */
+function createArcaneRuneCircleTexture() {
+  const size = 512;
+  const canvas = document.createElement("canvas");
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext("2d");
+
+  ctx.clearRect(0, 0, size, size);
+  const cx = size / 2;
+  const cy = size / 2;
+
+  const radial = ctx.createRadialGradient(cx, cy, 30, cx, cy, 248);
+  radial.addColorStop(0, "rgba(168, 85, 247, 0.30)");
+  radial.addColorStop(0.55, "rgba(124, 58, 237, 0.16)");
+  radial.addColorStop(0.88, "rgba(245, 158, 11, 0.22)");
+  radial.addColorStop(1, "rgba(0, 0, 0, 0)");
+  ctx.fillStyle = radial;
+  ctx.beginPath();
+  ctx.arc(cx, cy, 248, 0, Math.PI * 2);
+  ctx.fill();
+
+  const rings = [
+    [240, "#f59e0b", 4],
+    [224, "#a855f7", 2.5],
+    [186, "#fbbf24", 3],
+    [142, "#c084fc", 2],
+    [94, "#f59e0b", 2.5],
+  ];
+  rings.forEach(([r, col, lw]) => {
+    ctx.strokeStyle = col;
+    ctx.lineWidth = lw;
+    ctx.beginPath();
+    ctx.arc(cx, cy, r, 0, Math.PI * 2);
+    ctx.stroke();
+  });
+
+  // Two rotated inscribed squares forming an arcane octagram
+  [0, Math.PI / 4].forEach((rot, idx) => {
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.rotate(rot);
+    ctx.strokeStyle = idx === 0 ? "rgba(251, 191, 36, 0.85)" : "rgba(192, 132, 252, 0.85)";
+    ctx.lineWidth = 2.5;
+    const half = 132;
+    ctx.strokeRect(-half, -half, half * 2, half * 2);
+    ctx.restore();
+  });
+
+  // Radial rune ticks and glyph nodes
+  for (let i = 0; i < 16; i += 1) {
+    const ang = (i * Math.PI * 2) / 16;
+    const x1 = cx + Math.cos(ang) * 190;
+    const y1 = cy + Math.sin(ang) * 190;
+    const x2 = cx + Math.cos(ang) * 222;
+    const y2 = cy + Math.sin(ang) * 222;
+    ctx.strokeStyle = i % 2 === 0 ? "#fde68a" : "#c084fc";
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(x1, y1);
+    ctx.lineTo(x2, y2);
+    ctx.stroke();
+
+    // Small diamond sigil between ticks
+    const gx = cx + Math.cos(ang + Math.PI / 16) * 206;
+    const gy = cy + Math.sin(ang + Math.PI / 16) * 206;
+    ctx.fillStyle = "#f59e0b";
+    ctx.beginPath();
+    ctx.arc(gx, gy, 4.5, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
+  return tex;
+}
+
+/**
+ * 128x256 street info/coffee terminal screen CanvasTexture.
+ */
+function createKioskScreenTexture() {
+  const canvas = document.createElement("canvas");
+  canvas.width = 128;
+  canvas.height = 256;
+  const ctx = canvas.getContext("2d");
+
+  ctx.fillStyle = "#091122";
+  ctx.fillRect(0, 0, 128, 256);
+
+  ctx.strokeStyle = "#38bdf8";
+  ctx.lineWidth = 4;
+  ctx.strokeRect(3, 3, 122, 250);
+
+  ctx.fillStyle = "#0ea5e9";
+  ctx.fillRect(8, 10, 112, 32);
+  ctx.fillStyle = "#ffffff";
+  ctx.font = '800 15px "Segoe UI", system-ui, sans-serif';
+  ctx.textAlign = "center";
+  ctx.fillText("CITY TERMINAL", 64, 31);
+
+  // Mini boulevard map card
+  ctx.fillStyle = "#132038";
+  ctx.fillRect(10, 52, 108, 72);
+  ctx.strokeStyle = "#a855f7";
+  ctx.lineWidth = 2;
+  ctx.strokeRect(10, 52, 108, 72);
+  ctx.fillStyle = "#fbbf24";
+  ctx.fillRect(16, 86, 96, 6);
+  ctx.fillStyle = "#22d3ee";
+  [26, 64, 100].forEach((nx, i) => {
+    ctx.beginPath();
+    ctx.arc(nx, i % 2 === 0 ? 70 : 106, 5, 0, Math.PI * 2);
+    ctx.fill();
+  });
+
+  // Action buttons
+  const btnColors = ["#10b981", "#f59e0b", "#a855f7", "#38bdf8"];
+  for (let i = 0; i < 4; i += 1) {
+    ctx.fillStyle = btnColors[i];
+    ctx.fillRect(12, 138 + i * 26, 104, 18);
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
+  return tex;
+}
+
+/**
+ * Gold-rimmed obsidian desk nameplate CanvasTexture (256x64).
+ */
+export function makeNameplateTexture(label = "МЭР") {
+  const canvas = document.createElement("canvas");
+  canvas.width = 256;
+  canvas.height = 64;
+  const ctx = canvas.getContext("2d");
+
+  ctx.fillStyle = "#0b0f1c";
+  ctx.fillRect(0, 0, 256, 64);
+  ctx.strokeStyle = "#eab308";
+  ctx.lineWidth = 4;
+  ctx.strokeRect(3, 3, 250, 58);
+
+  ctx.fillStyle = "#fde68a";
+  ctx.font = '800 28px "Segoe UI", system-ui, sans-serif';
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.fillText(label, 128, 33);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
   tex.anisotropy = 4;
   return tex;
 }
@@ -352,19 +637,18 @@ function createHoloPylonTexture() {
 const parquetTexture = createParquetTexture();
 const limestoneTexture = createLimestoneTexture();
 const mansardRoofTexture = createMansardRoofTexture();
-const skylineTextures = createSkylineFacadeTextures();
+const curtainWallCanvases = createCurtainWallCanvases();
+const skylineTextures = makeRepeatedCanvasTextures(curtainWallCanvases, 1, 2.8);
+const skyscraperTextures = makeRepeatedCanvasTextures(curtainWallCanvases, 1.5, 2.2);
 const cobblestoneTexture = createCobblestoneTexture();
 const parkGrassTexture = createParkGrassTexture();
+const loftBrickTexture = createLoftBrickTexture();
+const loftPlasterTexture = createConcretePlasterTexture();
 export const seineWaterTexture = createSeineWaterTexture();
 export const seineStreakTexture = createSeineStreakTexture();
 export const holoPylonTexture = createHoloPylonTexture();
-
-export const cloudMaterial = new THREE.MeshBasicMaterial({
-  color: "#ffffff",
-  transparent: true,
-  opacity: 0.8,
-  depthWrite: false,
-});
+export const arcaneRuneTexture = createArcaneRuneCircleTexture();
+export const kioskScreenTexture = createKioskScreenTexture();
 
 export const SHARED_MATERIALS = {
   limestoneWall: new THREE.MeshStandardMaterial({
@@ -373,27 +657,120 @@ export const SHARED_MATERIALS = {
     metalness: 0.18,
   }),
   limestoneLower: new THREE.MeshStandardMaterial({
-    color: "#262e40",
-    roughness: 0.72,
-    metalness: 0.16,
+    color: "#273449",
+    roughness: 0.58,
+    metalness: 0.34,
   }),
   limestoneTrim: new THREE.MeshStandardMaterial({
     color: "#3d4a63",
     roughness: 0.5,
     metalness: 0.35,
   }),
+  loftBrickWall: new THREE.MeshStandardMaterial({
+    map: loftBrickTexture,
+    roughness: 0.88,
+    metalness: 0.04,
+  }),
+  loftPlasterWall: new THREE.MeshStandardMaterial({
+    map: loftPlasterTexture,
+    roughness: 0.82,
+    metalness: 0.06,
+  }),
+  loftGlassPartition: new THREE.MeshStandardMaterial({
+    color: "#bae6fd",
+    transparent: true,
+    opacity: 0.24,
+    roughness: 0.08,
+    metalness: 0.15,
+    depthWrite: false,
+  }),
+  blackMetalFrame: new THREE.MeshStandardMaterial({
+    color: "#0f172a",
+    roughness: 0.32,
+    metalness: 0.72,
+  }),
+  whitePlanter: new THREE.MeshStandardMaterial({
+    color: "#f1f5f9",
+    roughness: 0.35,
+    metalness: 0.05,
+  }),
+  ergoChairMesh: new THREE.MeshStandardMaterial({
+    color: "#1e293b",
+    roughness: 0.65,
+    metalness: 0.12,
+  }),
+  pendantGlow: new THREE.MeshStandardMaterial({
+    color: "#fffbeb",
+    emissive: new THREE.Color("#fde68a"),
+    emissiveIntensity: 1.35,
+    toneMapped: false,
+  }),
+  bridgeGlass: new THREE.MeshStandardMaterial({
+    color: "#cbd5e1",
+    transparent: true,
+    opacity: 0.28,
+    roughness: 0.1,
+    metalness: 0.2,
+    depthWrite: false,
+  }),
+  warmDeckGlow: new THREE.MeshBasicMaterial({
+    color: "#fbbf24",
+    toneMapped: false,
+  }),
+  obsidianStone: new THREE.MeshStandardMaterial({
+    color: "#0c0f1a",
+    roughness: 0.3,
+    metalness: 0.72,
+  }),
+  arcaneGold: new THREE.MeshStandardMaterial({
+    color: "#eab308",
+    roughness: 0.24,
+    metalness: 0.85,
+  }),
+  billiardFelt: new THREE.MeshStandardMaterial({
+    color: "#0f766e",
+    roughness: 0.85,
+    metalness: 0.02,
+  }),
+  loungeSofa: new THREE.MeshStandardMaterial({
+    color: "#334155",
+    roughness: 0.82,
+    metalness: 0.04,
+  }),
+  violetNeon: new THREE.MeshBasicMaterial({
+    color: "#a855f7",
+    toneMapped: false,
+  }),
   mansardRoof: new THREE.MeshStandardMaterial({
     map: mansardRoofTexture,
     roughness: 0.42,
     metalness: 0.48,
   }),
+  steelDark: new THREE.MeshStandardMaterial({
+    color: "#1e293b",
+    roughness: 0.38,
+    metalness: 0.65,
+  }),
+  steelTrim: new THREE.MeshStandardMaterial({
+    color: "#273449",
+    roughness: 0.34,
+    metalness: 0.62,
+  }),
+  skyscraperFacade: new THREE.MeshStandardMaterial({
+    map: skyscraperTextures.map,
+    emissiveMap: skyscraperTextures.emissiveMap,
+    emissive: new THREE.Color("#ffffff"),
+    emissiveIntensity: 1.2,
+    roughness: 0.22,
+    metalness: 0.65,
+  }),
   skylineFacade: new THREE.MeshStandardMaterial({
     map: skylineTextures.map,
     emissiveMap: skylineTextures.emissiveMap,
     emissive: new THREE.Color("#ffffff"),
-    emissiveIntensity: 0,
-    roughness: 0.75,
-    metalness: 0.18,
+    emissiveIntensity: 1.05,
+    roughness: 0.28,
+    metalness: 0.55,
   }),
   cobblestone: new THREE.MeshStandardMaterial({
     map: cobblestoneTexture,
@@ -411,11 +788,11 @@ export const SHARED_MATERIALS = {
     metalness: 0.78,
   }),
   windowGlass: new THREE.MeshStandardMaterial({
-    color: "#1b3554",
-    emissive: new THREE.Color("#38bdf8"),
-    emissiveIntensity: 0,
-    roughness: 0.12,
-    metalness: 0.55,
+    color: "#1e3a5f",
+    emissive: new THREE.Color("#7dd3fc"),
+    emissiveIntensity: 1.1,
+    roughness: 0.16,
+    metalness: 0.5,
   }),
   parquetFloor: new THREE.MeshStandardMaterial({
     map: parquetTexture,
@@ -474,7 +851,7 @@ export const SHARED_MATERIALS = {
     metalness: 0.04,
   }),
   indoorPlant: new THREE.MeshStandardMaterial({
-    color: "#3f8f4e",
+    color: "#214735",
     roughness: 0.82,
     metalness: 0.02,
   }),
@@ -773,13 +1150,244 @@ export function makeBoardTexture({
   return tex;
 }
 
+const dashboardMaterialCache = new Map();
+
+/**
+ * Cached 512x256 procedural widescreen loft dashboard CanvasTexture per district.
+ */
+export function getDashboardMaterial(districtName = "Разработка", accent = "#22d3ee") {
+  const key = `${districtName}:${accent}`;
+  if (dashboardMaterialCache.has(key)) return dashboardMaterialCache.get(key);
+
+  const canvas = document.createElement("canvas");
+  canvas.width = 512;
+  canvas.height = 256;
+  const ctx = canvas.getContext("2d");
+
+  ctx.fillStyle = "#070c18";
+  ctx.fillRect(0, 0, 512, 256);
+
+  ctx.strokeStyle = accent;
+  ctx.lineWidth = 4;
+  ctx.strokeRect(4, 4, 504, 248);
+
+  // Header strip
+  ctx.fillStyle = "#0f172a";
+  ctx.fillRect(6, 6, 500, 38);
+  ctx.fillStyle = accent;
+  ctx.fillRect(6, 42, 500, 2);
+
+  ctx.fillStyle = "#f8fafc";
+  ctx.font = '800 18px "Segoe UI", system-ui, sans-serif';
+  ctx.textAlign = "left";
+  ctx.textBaseline = "middle";
+  ctx.fillText(`${districtName.toUpperCase()} // LIVE DASHBOARD`, 18, 25);
+
+  ctx.fillStyle = "#10b981";
+  ctx.beginPath();
+  ctx.arc(478, 25, 6, 0, Math.PI * 2);
+  ctx.fill();
+
+  if (districtName === "Разработка") {
+    // CI/CD pipeline stages + code diff + throughput sparkline
+    const stages = ["BUILD", "LINT", "TEST", "DEPLOY"];
+    stages.forEach((st, i) => {
+      const sx = 18 + i * 120;
+      ctx.fillStyle = "#111c33";
+      ctx.fillRect(sx, 54, 108, 34);
+      ctx.strokeStyle = i < 3 ? "#10b981" : accent;
+      ctx.lineWidth = 2;
+      ctx.strokeRect(sx, 54, 108, 34);
+      ctx.fillStyle = "#e2e8f0";
+      ctx.font = '700 13px "Segoe UI", system-ui, sans-serif';
+      ctx.textAlign = "center";
+      ctx.fillText(st, sx + 54, 71);
+    });
+
+    // Left: Git diff / PR table
+    ctx.fillStyle = "#0d1526";
+    ctx.fillRect(18, 100, 250, 140);
+    for (let r = 0; r < 7; r += 1) {
+      const y = 110 + r * 18;
+      ctx.fillStyle = r % 3 === 0 ? "#22c55e" : r % 3 === 1 ? "#ef4444" : "#38bdf8";
+      ctx.fillRect(28, y, 8, 10);
+      ctx.fillStyle = r % 2 === 0 ? "#cbd5e1" : "#64748b";
+      ctx.fillRect(44, y + 2, 110 + ((r * 31) % 90), 6);
+    }
+
+    // Right: latency histogram
+    ctx.fillStyle = "#0d1526";
+    ctx.fillRect(280, 100, 214, 140);
+    for (let b = 0; b < 8; b += 1) {
+      const bh = 28 + ((b * 19 + 11) % 86);
+      ctx.fillStyle = b % 2 === 0 ? "#10b981" : "#22d3ee";
+      ctx.fillRect(294 + b * 24, 224 - bh, 14, bh);
+    }
+  } else if (districtName === "Аналитика") {
+    // KPI cards + bar chart + trend + donut
+    const kpis = [
+      ["THROUGHPUT", "14.2K"],
+      ["ACCURACY", "99.4%"],
+      ["ANOMALIES", "0"],
+    ];
+    kpis.forEach(([k, v], i) => {
+      const kx = 18 + i * 160;
+      ctx.fillStyle = "#131b31";
+      ctx.fillRect(kx, 54, 148, 52);
+      ctx.fillStyle = "#94a3b8";
+      ctx.font = '700 11px "Segoe UI", system-ui, sans-serif';
+      ctx.textAlign = "left";
+      ctx.fillText(k, kx + 10, 70);
+      ctx.fillStyle = accent;
+      ctx.font = '800 20px "Segoe UI", system-ui, sans-serif';
+      ctx.fillText(v, kx + 10, 92);
+    });
+
+    // Trend curve card
+    ctx.fillStyle = "#0d1526";
+    ctx.fillRect(18, 118, 300, 122);
+    ctx.strokeStyle = "#a855f7";
+    ctx.lineWidth = 3.5;
+    ctx.beginPath();
+    [214, 198, 204, 170, 178, 148, 156, 134].forEach((py, idx) => {
+      const px = 32 + idx * 38;
+      if (idx === 0) ctx.moveTo(px, py);
+      else ctx.lineTo(px, py);
+    });
+    ctx.stroke();
+
+    // Donut gauge on right
+    ctx.fillStyle = "#0d1526";
+    ctx.fillRect(332, 118, 162, 122);
+    ctx.lineWidth = 14;
+    ctx.strokeStyle = "#1e293b";
+    ctx.beginPath();
+    ctx.arc(413, 179, 38, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.strokeStyle = "#22d3ee";
+    ctx.beginPath();
+    ctx.arc(413, 179, 38, -Math.PI / 2, Math.PI * 1.1);
+    ctx.stroke();
+  } else if (districtName === "Контент-Завод") {
+    // 3 Kanban columns + viral metric bar
+    const cols = [
+      ["ИДЕИ", "#ec4899"],
+      ["ПРОДАКШН", "#f59e0b"],
+      ["РЕЛИЗ", "#10b981"],
+    ];
+    cols.forEach(([title, col], ci) => {
+      const cx = 18 + ci * 160;
+      ctx.fillStyle = "#11182c";
+      ctx.fillRect(cx, 54, 148, 186);
+      ctx.fillStyle = col;
+      ctx.fillRect(cx, 54, 148, 24);
+      ctx.fillStyle = "#0f172a";
+      ctx.font = '800 12px "Segoe UI", system-ui, sans-serif';
+      ctx.textAlign = "center";
+      ctx.fillText(title, cx + 74, 66);
+
+      for (let card = 0; card < 3; card += 1) {
+        const cy = 88 + card * 48;
+        ctx.fillStyle = "#1e293b";
+        ctx.fillRect(cx + 10, cy, 128, 38);
+        ctx.fillStyle = col;
+        ctx.fillRect(cx + 10, cy, 5, 38);
+        ctx.fillStyle = "#e2e8f0";
+        ctx.fillRect(cx + 22, cy + 10, 82, 6);
+        ctx.fillStyle = "#64748b";
+        ctx.fillRect(cx + 22, cy + 22, 54, 5);
+      }
+    });
+  } else if (districtName === "Академия") {
+    // Mastery bars & leaderboard
+    const skills = ["Планирование", "Код", "Аналитика", "Критика", "Память"];
+    ctx.fillStyle = "#0d1526";
+    ctx.fillRect(18, 54, 290, 186);
+    skills.forEach((sk, i) => {
+      const y = 74 + i * 33;
+      ctx.fillStyle = "#cbd5e1";
+      ctx.font = '700 12px "Segoe UI", system-ui, sans-serif';
+      ctx.textAlign = "left";
+      ctx.fillText(sk, 28, y);
+      ctx.fillStyle = "#1e293b";
+      ctx.fillRect(130, y - 6, 160, 12);
+      ctx.fillStyle = i % 2 === 0 ? accent : "#38bdf8";
+      ctx.fillRect(130, y - 6, 95 + ((i * 23) % 60), 12);
+    });
+
+    // Leaderboard on right
+    ctx.fillStyle = "#0d1526";
+    ctx.fillRect(322, 54, 172, 186);
+    for (let r = 0; r < 5; r += 1) {
+      const y = 72 + r * 32;
+      ctx.fillStyle = r === 0 ? "#fbbf24" : "#22d3ee";
+      ctx.fillRect(334, y, 22, 16);
+      ctx.fillStyle = "#e2e8f0";
+      ctx.fillRect(366, y + 4, 108, 8);
+    }
+  } else {
+    // Mayor executive 5-district command matrix
+    const nodes = [
+      ["Академия", "#22d3ee", 90, 95],
+      ["Аналитика", "#a855f7", 256, 78],
+      ["Контент", "#ec4899", 422, 95],
+      ["Разработка", "#10b981", 150, 195],
+      ["Кафе", "#f59e0b", 362, 195],
+    ];
+    nodes.forEach(([, col, nx, ny]) => {
+      ctx.strokeStyle = col;
+      ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      ctx.moveTo(256, 145);
+      ctx.lineTo(nx, ny);
+      ctx.stroke();
+    });
+    ctx.fillStyle = "#f59e0b";
+    ctx.beginPath();
+    ctx.arc(256, 145, 22, 0, Math.PI * 2);
+    ctx.fill();
+    nodes.forEach(([label, col, nx, ny]) => {
+      ctx.fillStyle = "#0f172a";
+      ctx.beginPath();
+      ctx.arc(nx, ny, 20, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = col;
+      ctx.lineWidth = 3;
+      ctx.stroke();
+      ctx.fillStyle = "#f8fafc";
+      ctx.font = '700 11px "Segoe UI", system-ui, sans-serif';
+      ctx.textAlign = "center";
+      ctx.fillText(label, nx, ny + 32);
+    });
+  }
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
+
+  const mat = new THREE.MeshStandardMaterial({
+    map: tex,
+    emissiveMap: tex,
+    emissive: new THREE.Color("#ffffff"),
+    emissiveIntensity: 1.05,
+    roughness: 0.22,
+    metalness: 0.12,
+  });
+  dashboardMaterialCache.set(key, mat);
+  return mat;
+}
+
 export const SHARED_GEOMETRIES = {
-  deskTop: new THREE.BoxGeometry(1.75, 0.08, 0.88),
-  deskLeg: new THREE.BoxGeometry(0.08, 0.66, 0.08),
-  monitorScreen: new THREE.BoxGeometry(0.84, 0.48, 0.05),
-  monitorStand: new THREE.CylinderGeometry(0.05, 0.12, 0.22, 8),
-  chairSeat: new THREE.BoxGeometry(0.48, 0.08, 0.48),
-  chairBack: new THREE.BoxGeometry(0.48, 0.48, 0.07),
+  unitBox: new THREE.BoxGeometry(1, 1, 1),
+  deskTop: new THREE.BoxGeometry(1.92, 0.08, 0.90),
+  deskLeg: new THREE.BoxGeometry(0.06, 0.68, 0.06),
+  monitorScreen: new THREE.BoxGeometry(0.72, 0.44, 0.045),
+  monitorStand: new THREE.CylinderGeometry(0.045, 0.11, 0.24, 8),
+  chairSeat: new THREE.BoxGeometry(0.48, 0.075, 0.48),
+  chairBack: new THREE.BoxGeometry(0.44, 0.56, 0.065),
+  chairHeadrest: new THREE.BoxGeometry(0.28, 0.14, 0.06),
+  chairArmrest: new THREE.BoxGeometry(0.06, 0.2, 0.32),
+  chairBase: new THREE.CylinderGeometry(0.04, 0.24, 0.38, 6),
   cafeTableTop: new THREE.CylinderGeometry(0.65, 0.65, 0.07, 16),
   cafeTablePedestal: new THREE.CylinderGeometry(0.07, 0.24, 0.68, 10),
   coffeeCup: new THREE.CylinderGeometry(0.06, 0.045, 0.09, 10),
@@ -787,8 +1395,13 @@ export const SHARED_GEOMETRIES = {
   lampBase: new THREE.CylinderGeometry(0.08, 0.1, 0.03, 10),
   lampStem: new THREE.CylinderGeometry(0.018, 0.018, 0.28, 6),
   lampShade: new THREE.ConeGeometry(0.11, 0.12, 10),
-  planterPot: new THREE.CylinderGeometry(0.32, 0.24, 0.44, 10),
-  plantFoliage: new THREE.DodecahedronGeometry(0.36, 1),
+  planterPot: new THREE.CylinderGeometry(0.32, 0.25, 0.46, 12),
+  plantFoliage: new THREE.DodecahedronGeometry(0.38, 1),
+  plantFoliageTop: new THREE.DodecahedronGeometry(0.26, 1),
+  pendantHousing: new THREE.BoxGeometry(1.4, 0.1, 0.22),
+  pendantDiffuser: new THREE.BoxGeometry(1.32, 0.04, 0.16),
+  bookshelfFrame: new THREE.BoxGeometry(1.8, 1.95, 0.42),
+  bookItem: new THREE.BoxGeometry(0.11, 0.28, 0.32),
   serverRack: new THREE.BoxGeometry(0.85, 1.85, 0.65),
   serverLed: new THREE.BoxGeometry(0.09, 0.04, 0.03),
   pylonBase: new THREE.BoxGeometry(0.95, 0.28, 0.55),

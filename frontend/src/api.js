@@ -134,3 +134,68 @@ export async function runScheduleNow(scheduleId) {
   }
   return response.json();
 }
+
+export async function fetchMobilePcStatus(signal) {
+  const response = await fetch(`${API_BASE}/api/mobile/pc/status`, {
+    method: "GET",
+    signal,
+    headers: { Accept: "application/json" },
+  });
+  if (!response.ok) {
+    throw new Error(`Ошибка статуса ПК (${response.status})`);
+  }
+  return response.json();
+}
+
+export function mobileScreenshotUrl(nonce = Date.now()) {
+  return `${API_BASE}/api/mobile/pc/screenshot?t=${encodeURIComponent(nonce)}`;
+}
+
+export async function runMobilePcCommand(action, target = "") {
+  const response = await fetch(`${API_BASE}/api/mobile/pc/command`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Accept: "application/json",
+    },
+    body: JSON.stringify({ action, target }),
+  });
+  if (!response.ok) {
+    let detail = `Ошибка команды ПК (${response.status})`;
+    try {
+      const errData = await response.json();
+      if (errData?.detail) detail = errData.detail;
+    } catch {
+      // ignore
+    }
+    throw new Error(detail);
+  }
+  return response.json();
+}
+
+export async function sendMobileJarvis({
+  text = null,
+  audio_base64 = null,
+  mime_type = null,
+  want_audio = true,
+}) {
+  const response = await fetch(`${API_BASE}/api/mobile/jarvis`, {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/json",
+      Accept: "application/json",
+    },
+    body: JSON.stringify({ text, audio_base64, mime_type, want_audio }),
+  });
+  if (!response.ok) {
+    let detail = `Ошибка Наоки (${response.status})`;
+    try {
+      const errData = await response.json();
+      if (errData?.detail) detail = errData.detail;
+    } catch {
+      // ignore
+    }
+    throw new Error(detail);
+  }
+  return response.json();
+}

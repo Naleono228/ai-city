@@ -1,82 +1,78 @@
-# AI City • Paris — Автономный 3D-город мультиагентов (35 агентов, 60+ FPS)
+# AI City • Paris — Autonomous 3D Multi-Agent City
 
-Локальная мультиагентная система в детализированном парижском стиле с **живыми командными эстафетами**, **5-этапной Академией обучения**, **двухэтапной связкой моделей под контролем Главного ИИ-Мэра**, защитой квоты LLM через приоритетную очередь, динамической атмосферой Парижа и двусторонней интеграцией с Telegram-ботом **`@naokiagentsbot`**.
+![React](https://img.shields.io/badge/React-19-111111?style=flat-square&logo=react)
+![Three.js](https://img.shields.io/badge/Three.js-0.187-111111?style=flat-square&logo=threedotjs)
+![FastAPI](https://img.shields.io/badge/FastAPI-Python-111111?style=flat-square&logo=fastapi)
+![SQLite](https://img.shields.io/badge/SQLite-aiosqlite-111111?style=flat-square&logo=sqlite)
 
-## Ключевые возможности
+A local autonomous multi-agent platform visualized as a 3D Cyberpunk Paris city with **35 specialized AI agents** running at **60+ FPS**. It combines live team task relays, a 5-stage Learning Academy, three-tier LLM routing with a priority queue, dynamic day/sunset/night atmosphere, a mobile companion view, and two-way Telegram bot integration.
 
-1. **Трёхуровневая связка моделей и очередь LLM (`backend/llm_client.py`)**
-   - **`CHAT_MODEL` (`gemini-4-hydrogen-low`)**: лёгкая модель для обычного общения с Главным ИИ-Мэром (`chat`) и первичного роутинга сообщений.
-   - **`MAYOR_MODEL` (`gemini-4-neon-xhigh`, совместима с `TASK_MODEL`)**: Главный ИИ-Мэр строит план эстафеты, проверяет итоги и проводит ревью `git diff` в циклах Эволюции и `/fix`.
-   - **`WORKER_MODEL` (`gemini-4-hydrogen-high`, совместима с `CODE_FIX_MODEL`)**: исполнение и детализация задач кварталов, экзаменов Академии и точечных правок кода.
-   - **Приоритетная очередь LLM (`PriorityLLMQueue`)**: жёсткое ограничение параллельных запросов к LLM-API (`LLM_MAX_CONCURRENT=2`, от 1 до 3) с приоритетами (`chat=0`, `mayor/worker=1`, `academy=2`).
+---
 
-2. **Штат из 35 уникальных специалистов (`backend/roster.py`)**
-   - По 7 специалистов в каждом из 5 кварталов: **Академия**, **Аналитика**, **Контент-Завод**, **Разработка**, **Кафе**.
-   - Ключевые специалисты:
-     - **`Страж-06`** (Разработка) — код-ревью, поиск уязвимостей и автопроверки перед слиянием веток.
-     - **`Прометей-11`** (Академия) — анализ выученных правил/ошибок и генерация идей для Эволюции Мэра.
-     - **`Хроник-14`** (Аналитика) — сбор структурированных дайджестов и сводок из интернета.
-   - Узкие роли остальных агентов: фактчекер (`Факт-24`), парсер новостей (`Радар-25`), литературный редактор (`Перо-27`), корректор (`Глосса-29`), QA-тестер (`Щит-16`), CI/сборка (`Конвейер-31`), куратор экзаменов (`Ментор-21`), хранитель эталонов (`Архив-22`), диспетчер эстафет (`Мост-33`), аналитик обратной связи (`Эхо-34`) и др.
-   - При миграции существующей `city.db` сохранены ID и XP прежних агентов с переименованием: `Квантум-06 → Квантум-23`, `Неон-11 → Неон-26`, `Пиксель-14 → Пиксель-30`.
-   - Вся толпа агентов и интерьеры/терраса отрисовываются через `InstancedMesh` для стабильных 60+ FPS.
+## Live Demo
 
-3. **5-этапная Академия обучения (`backend/academy.py`, `AcademyStands.jsx`, `AcademyPanel.jsx`)**
-   - Внутри здания «Академия» слева направо размещены 5 3D-стендов:
-     1) **«1 · ЗНАНИЯ»** — книжный шкаф и эталоны «хорошо / плохо» + правила кварталов.
-     2) **«2 · ЗАДАЧА ИЗ ЖИЗНИ»** — реальный кейс из прошлых задач или правок с тегом (`Прошлая ошибка` / `Правка руководителя` / `Повторение`).
-     3) **«3 · ЭКЗАМЕН»** — 3 стола с ноутбуками, где агент решает задачу 3 раза с нуля (`✓` / `✕`).
-     4) **«4 · ПРОВЕРКА»** — стойка проверяющего (`Афина-01` или `Страж-06`) с детерминированным чек-листом (`backend/quality.py`: цифры из контекста, реальные ссылки, соблюдение запретов).
-     5) **«5 · ИТОГ — ✓ ЗАЧЁТ»** — зелёная арка выхода; при `3/3` агент получает `+25 XP`, фиксирует правило в `agent_rules` (`city.db`) и возвращается в свой квартал.
-   - Экзамены запускаются по событиям (провал проверки задачи, новое правило `/rule`) или по расписанию с дневным лимитом (`ACADEMY_DAILY_LLM_EXAMS=6`).
-   - В режиме просмотра Академии доступна панель **«Кто учится»** с двухцветным прогресс-баром (`синий` — решено попыток, `зелёный` — проверено и сдано) и переключением между 5 стендами кнопками `◀ ▶`, чипами или клавишами `← →`.
+> **Preview / Demo:** `[Add demo link or walkthrough video here]`
+> *(Designed for local execution with FastAPI + Vite and local/API LLM backends.)*
 
-4. **Командные эстафеты и 3D-импульсы (`backend/pipeline.py`, `HandoffPulses.jsx`, `RelayTicker.jsx`)**
-   - Убраны однотипные шаблонные фразы в Кафе: на террасе агенты делятся выводами реальных завершённых задач.
-   - Задачи проходят живую цепочку: `Мэр (план) → Исследователь/Аудитор (Хроник-14 / Призма-07 / Радар-25 / Щит-16) → Исполнитель квартала → Проверяющий (Афина-01 / Страж-06 + Мэр) → Архив-22 (city.db)`.
-   - При передаче этапа между агентами и зданиями запускается плавный светящийся 3D-импульс, а внизу слева отображается лента `RelayTicker`.
+---
 
-5. **Парижская атмосфера, статусы и карточка досье**
-   - Переключатель в верхней панели: **`☀️ Утро / 🌅 Закат / 🌙 Ночь`** (ночью темнеет небо, появляются звёзды, загораются тёплые уличные фонари, окна домов и прожекторы/мерцание Эйфелевой башни).
-   - Детализация среды: вершинная рябь и блики на Сене, уличная терраса Кафе «Нейро» с 6 столиками и полосатыми зонтиками, плывущие облака.
-   - Над головами агентов отображаются иконки статуса (`🧠`, `⏳`, `🌐`, `⚡`, `✅`, `📘`, `🔎`) и полоса прогресса задачи.
-   - По клику на агента в 3D или мессенджере открывается **карточка досье** (`AgentDossier.jsx`): уровень и XP-бар, последние задачи, выученные правила, история Академии и кнопка **«🎯 Дать задачу этому агенту»**.
+## Tech Stack
 
-## Новые и основные API-эндпоинты
+- **Frontend:** React 19, Three.js, `@react-three/fiber`, `@react-three/drei`, Vite, Lucide React
+- **Backend:** Python, FastAPI, Uvicorn, Pydantic, `httpx`, `python-dotenv`
+- **Database:** SQLite via `aiosqlite`
 
-- `GET /api/state` — полное состояние города (агенты с `live_kind`/`progress`/`station_kind`, `pipelines`, `handoffs`, `academy`, `models.queue`, сообщения, правила, эволюции).
-- `GET /api/agents/{id}` — досье специалиста (профиль, XP до следующего уровня, последние задачи, выученные правила, сессии Академии).
-- `POST /api/academy/run` — ручной запуск экзамена в Академии (с учётом `ACADEMY_DAILY_LLM_EXAMS`).
-- `POST /api/task`, `POST /api/chat`, `POST /api/control`, `POST /api/evolution/run`, `POST /api/fix`, `POST /api/evolution/{id}/rollback`, `POST /api/schedules/{id}/run`.
+---
 
-## Переменные окружения (`backend/.env`)
+## Key Features
 
-```env
-LLM_PROVIDER=auto
-CHAT_MODEL=gemini-4-hydrogen-low
-MAYOR_MODEL=gemini-4-neon-xhigh
-WORKER_MODEL=gemini-4-hydrogen-high
+- **3-Tier LLM Routing & Priority Queue (`backend/llm_client.py`)**
+  - `CHAT_MODEL` for responsive Mayor chat & initial routing, `MAYOR_MODEL` for relay planning, final reviews, and `git diff` audits, and `WORKER_MODEL` for district execution, Academy exams, and targeted code fixes.
+  - `PriorityLLMQueue` enforces concurrency limits (`LLM_MAX_CONCURRENT`) with priority tiers (`chat`, `mayor/worker`, `academy`).
+- **35 Specialized Agents Across 5 Districts (`backend/roster.py`)**
+  - Five districts (**Academy**, **Analytics**, **Content Factory**, **Development**, **Cafe**), 7 agents per district, rendered with `InstancedMesh` for smooth 60+ FPS performance.
+- **5-Stage Learning Academy (`backend/academy.py`, `backend/quality.py`)**
+  - Inside the Academy building, agents progress through 5 3D stations (*Knowledge → Real-World Task → 3-Attempt Exam → Deterministic Review → Pass/XP*) and persist learned rules into `agent_rules`.
+- **Live Team Relays & 3D Handoff Pulses (`backend/pipeline.py`)**
+  - Tasks flow through `Mayor → Researcher/Auditor → District Worker → Reviewer → Archive` with glowing 3D energy pulses between buildings and a live `RelayTicker`.
+- **Cyberpunk Paris Environment & Agent Dossiers**
+  - Morning / Sunset / Night atmosphere switching, Mayor Central Brain tower, Seine river ripples, Cafe terrace, live overhead status indicators, full Agent Dossier cards, mobile layout (`src/mobile/`), safe auto-evolution with rollback, and two-way Telegram bridge (`backend/naoki_bridge.py`).
 
-LLM_MAX_CONCURRENT=2
-MAX_ACTIVE_PIPELINES=3
-ACADEMY_DAILY_LLM_EXAMS=6
-ACADEMY_SCHEDULE_MINUTES=240
-ACADEMY_MAX_PARALLEL=2
+---
 
-OPENAI_API_KEY=
-OPENAI_BASE_URL=https://api.openai.com/v1
-ENGINE_TICK_SECONDS=5
-MAX_DAILY_AUTO_EVOLUTIONS=2
+## API Highlights
+
+- `GET /api/state` — Full city snapshot (agents, live status, pipelines, handoffs, academy, LLM queue, rules, evolutions)
+- `GET /api/agents/{id}` — Individual agent dossier (XP, recent tasks, learned rules, Academy history)
+- `POST /api/task`, `POST /api/chat`, `POST /api/control`, `POST /api/academy/run`, `POST /api/evolution/run`, `POST /api/fix`
+
+---
+
+## Local Setup
+
+### 1. Environment Configuration
+
+Copy `backend/.env.example` to `backend/.env` and fill in your values (all API keys and Telegram tokens are optional depending on which integrations you enable):
+
+```bash
+cp backend/.env.example backend/.env
 ```
 
-## Запуск
+### 2. Backend (Port `8000`)
 
-- **Backend (порт 8000)**:
-  ```powershell
-  cd backend
-  .\.venv\Scripts\python.exe -m uvicorn main:app --host 0.0.0.0 --port 8000
-  ```
-- **Frontend (порт 5173)**:
-  ```powershell
-  cd frontend
-  npm.cmd run dev -- --host 0.0.0.0
-  ```
+```bash
+cd backend
+python -m venv .venv
+# Windows PowerShell:
+.\.venv\Scripts\Activate.ps1
+pip install -r requirements.txt
+uvicorn main:app --host 0.0.0.0 --port 8000
+```
+
+### 3. Frontend (Port `5173`)
+
+```bash
+cd frontend
+npm install
+npm run dev -- --host 0.0.0.0
+```

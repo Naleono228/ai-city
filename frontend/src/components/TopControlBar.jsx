@@ -1,7 +1,6 @@
 import { useState } from "react";
 
 const ATMOSPHERE_OPTIONS = [
-  { id: "morning", icon: "🌤️", label: "Кибер-День" },
   { id: "sunset", icon: "🌆", label: "Неон-Закат" },
   { id: "night", icon: "🌃", label: "Кибер-Ночь" },
 ];
@@ -20,7 +19,7 @@ export default function TopControlBar({
   models = {},
   integrations = {},
   simulation = { speed: 1, paused: false },
-  atmosphere = "morning",
+  atmosphere = "sunset",
   viewMode,
   showBubbles,
   isMessengerOpen,

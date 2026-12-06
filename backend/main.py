@@ -9,7 +9,7 @@ import json
 import time
 from typing import Any
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Response
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
@@ -85,6 +85,18 @@ class BridgeActionRequest(BaseModel):
     content: str | None = Field(default=None, max_length=200000)
 
 
+class MobilePCCommandRequest(BaseModel):
+    action: str = Field(..., pattern="^(sleep|lock|launch_app|gaming_mode)$")
+    target: str = Field(default="", max_length=120)
+
+
+class MobileJarvisRequest(BaseModel):
+    text: str | None = Field(default=None, max_length=2000)
+    audio_base64: str | None = Field(default=None, max_length=12_000_000)
+    mime_type: str | None = Field(default=None, max_length=80)
+    want_audio: bool = True
+
+
 @app.get("/api/health")
 async def health_check() -> dict[str, str]:
     return {"status": "ok"}
@@ -117,6 +129,65 @@ async def run_bridge_action(payload: BridgeActionRequest) -> dict[str, Any]:
     if not res.get("ok"):
         raise HTTPException(status_code=502, detail=res.get("error", "Ошибка моста Наоки 2.0"))
     return res
+
+
+@app.get("/api/mobile/pc/status")
+async def mobile_pc_status() -> dict[str, Any]:
+    res = await engine.naoki_bridge.get_pc_status()
+    if not res.get("ok"):
+        return {"online": False, "error": res.get("error", "Мост Наоки 2.0 недоступен")}
+    return {"online": True, **res}
+
+
+@app.get("/api/mobile/pc/screenshot")
+async def mobile_pc_screenshot() -> Response:
+    ok, data = await engine.naoki_bridge.get_screenshot_bytes()
+    if not ok or not isinstance(data, bytes):
+        raise HTTPException(status_code=502, detail=str(data))
+    return Response(
+        content=data,
+        media_type="image/png",
+        headers={"Cache-Control": "no-store"},
+    )
+
+
+@app.post("/api/mobile/pc/command")
+async def mobile_pc_command(payload: MobilePCCommandRequest) -> dict[str, Any]:
+    res = await engine.naoki_bridge.run_pc_command(payload.action, payload.target)
+    if not res.get("ok"):
+        raise HTTPException(
+            status_code=502,
+            detail=res.get("message") or res.get("error") or "Ошибка команды моста Наоки 2.0",
+        )
+    return res
+
+
+@app.post("/api/mobile/jarvis")
+async def mobile_jarvis(payload: MobileJarvisRequest) -> dict[str, Any]:
+    req_body = payload.model_dump(exclude_none=True)
+    if not (payload.text or "").strip() and not (payload.audio_base64 or "").strip():
+        raise HTTPException(status_code=422, detail="Нужен текст или голосовое сообщение.")
+
+    res = await engine.naoki_bridge.jarvis_interact(req_body)
+    if res.get("ok") or res.get("action") == "stt_empty":
+        return res
+
+    if (payload.text or "").strip():
+        reply = await engine.handle_mayor_message(payload.text.strip(), origin="mobile")
+        return {
+            "ok": True,
+            "transcript": payload.text.strip(),
+            "reply": reply,
+            "action": "city_fallback",
+            "screenshot_available": False,
+            "audio_base64": None,
+            "audio_mime": None,
+        }
+
+    raise HTTPException(
+        status_code=502,
+        detail=res.get("error", "Мост Наоки 2.0 недоступен для распознавания голоса"),
+    )
 
 
 @app.get("/api/state")

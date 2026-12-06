@@ -1,5 +1,6 @@
-"""Two-way Telegram bot integration (@naokiagentsbot) restricted strictly to TELEGRAM_ADMIN_USERNAME,
-including LAN / Tailscale mobile URL discovery (/view), smart Mayor routing, /task, /fix, and rollback buttons.
+"""Two-way Telegram bot integration (@naokiagentsbot) restricted strictly to TELEGRAM_ADMIN_USER_ID
+(with fallback to TELEGRAM_ADMIN_USERNAME), including LAN / Tailscale mobile URL discovery (/view),
+smart Mayor routing, /task, /fix, and rollback buttons.
 """
 
 from __future__ import annotations
@@ -7,11 +8,13 @@ from __future__ import annotations
 import asyncio
 import html
 import ipaddress
+import json
 import logging
 import os
 from pathlib import Path
 import re
 import socket
+import subprocess
 from typing import Any, Awaitable, Callable
 from urllib.parse import urlparse
 
@@ -25,6 +28,30 @@ ENV_PATH = Path(__file__).resolve().parent / ".env"
 
 _TAILSCALE_NET = ipaddress.ip_network("100.64.0.0/10")
 _RADMIN_NET = ipaddress.ip_network("26.0.0.0/8")
+_NO_WINDOW = getattr(subprocess, "CREATE_NO_WINDOW", 0x08000000)
+
+
+def _detect_tailscale_dns_name() -> str | None:
+    """Return this node's Tailscale MagicDNS hostname (without trailing dot) if active."""
+    try:
+        res = subprocess.run(
+            ["tailscale", "status", "--json"],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=3,
+            creationflags=_NO_WINDOW,
+        )
+        if res.returncode == 0 and res.stdout.strip():
+            payload = json.loads(res.stdout)
+            dns_name = str((payload.get("Self") or {}).get("DNSName") or "").strip().rstrip(".")
+            if dns_name:
+                return dns_name
+    except Exception:
+        pass
+    fallback = os.getenv("TAILSCALE_HTTPS_HOST", "").strip().rstrip(".")
+    return fallback or None
 
 _MD_TOKEN_RE = re.compile(
     r"\[([^\]]+)\]\((https?://[^\s)]+)\)"
@@ -218,26 +245,40 @@ def detect_network_urls(port: int = 5173) -> dict[str, Any]:
             lan_172 = raw
 
     lan_ip = lan_192 or lan_10 or lan_172
+    ts_dns = _detect_tailscale_dns_name()
     return {
         "port": port,
         "lan_ip": lan_ip,
         "lan_url": f"http://{lan_ip}:{port}" if lan_ip else None,
         "tailscale_ip": tailscale_ip,
         "tailscale_url": f"http://{tailscale_ip}:{port}" if tailscale_ip else None,
+        "tailscale_dns": ts_dns,
+        "tailscale_https_url": f"https://{ts_dns}" if ts_dns else None,
+        "mobile_https_url": f"https://{ts_dns}/mobile" if ts_dns else None,
     }
 
 
 def format_view_message(port: int = 5173) -> str:
-    """Format an HTML Telegram message with 1-tap Wi-Fi LAN and Tailscale URLs."""
+    """Format an HTML Telegram message with 1-tap Wi-Fi LAN, Tailscale HTTPS /mobile, and 3D URLs."""
     net = detect_network_urls(port=port)
-    lines = ["📱 <b>Открыть 3D-город AI City Paris с телефона:</b>", ""]
+    lines = ["📱 <b>Открыть AI City Paris с телефона:</b>", ""]
+    if net.get("mobile_https_url"):
+        lines.append(
+            f"📱 <b>Мобильный 2D-пульт iPhone (Tailscale HTTPS):</b>\n{html.escape(net['mobile_https_url'])}"
+        )
+        lines.append("")
+    if net.get("tailscale_https_url"):
+        lines.append(
+            f"🔒 <b>3D-город по HTTPS (Tailscale):</b>\n{html.escape(net['tailscale_https_url'])}"
+        )
+        lines.append("")
     if net["lan_url"]:
         lines.append(f"🏠 <b>Домашний Wi-Fi (локальная сеть):</b>\n{html.escape(net['lan_url'])}")
     else:
         lines.append("🏠 <b>Домашний Wi-Fi:</b> локальный IPv4 не обнаружен")
     lines.append("")
     if net["tailscale_url"]:
-        lines.append(f"🌍 <b>Tailscale VPN (с улицы / мобильной сети):</b>\n{html.escape(net['tailscale_url'])}")
+        lines.append(f"🌍 <b>Tailscale VPN (HTTP по IP):</b>\n{html.escape(net['tailscale_url'])}")
     else:
         lines.append("🌍 <b>Tailscale:</b> интерфейс 100.x.y.z сейчас не активен")
     lines.append("")
@@ -246,10 +287,12 @@ def format_view_message(port: int = 5173) -> str:
 
 
 class IntegrationsManager:
-    """Manages two-way Telegram bot communication with admin username & chat_id persistence."""
+    """Manages two-way Telegram bot communication with numeric admin user_id & chat_id persistence."""
 
     def __init__(self) -> None:
         self.tg_token: str = os.getenv("TELEGRAM_BOT_TOKEN", "").strip()
+        raw_admin_id = os.getenv("TELEGRAM_ADMIN_USER_ID", "").strip()
+        self.admin_user_id: int | None = int(raw_admin_id) if raw_admin_id.isdigit() else None
         self.admin_username: str = (
             os.getenv("TELEGRAM_ADMIN_USERNAME", "").strip().lstrip("@").lower()
         )
@@ -277,7 +320,9 @@ class IntegrationsManager:
             self.tg_chat_id = saved.strip()
 
     def _is_authorized_sender(self, user_obj: dict[str, Any] | None) -> bool:
-        """Allow commands and callbacks strictly from TELEGRAM_ADMIN_USERNAME (case-insensitive, no @)."""
+        """Allow commands and callbacks strictly from TELEGRAM_ADMIN_USER_ID (fallback: TELEGRAM_ADMIN_USERNAME)."""
+        if self.admin_user_id is not None:
+            return bool(user_obj) and user_obj.get("id") == self.admin_user_id
         if not self.admin_username:
             return False
         raw_username = (user_obj or {}).get("username") or ""
@@ -322,8 +367,8 @@ class IntegrationsManager:
             missing_optional.append("TAVILY_API_KEY / SERPER_API_KEY / BRAVE_API_KEY")
         if not self.tg_token:
             missing_optional.append("TELEGRAM_BOT_TOKEN")
-        if not self.admin_username:
-            missing_optional.append("TELEGRAM_ADMIN_USERNAME")
+        if self.admin_user_id is None and not self.admin_username:
+            missing_optional.append("TELEGRAM_ADMIN_USER_ID")
         if not self.tg_chat_id:
             missing_optional.append("TELEGRAM_CHAT_ID (напишите /start боту)")
 
@@ -336,6 +381,7 @@ class IntegrationsManager:
             "telegram_bot_configured": self.telegram_bot_configured,
             "telegram_ready": self.telegram_ready,
             "telegram_bot_username": "@naokiagentsbot",
+            "telegram_admin_user_id": self.admin_user_id,
             "telegram_admin_username": self.admin_username,
             "telegram_chat_bound": bool(self.tg_chat_id),
             "lan_url": net["lan_url"],
@@ -646,9 +692,14 @@ class IntegrationsManager:
                         cmd, arg = self._split_command(text)
 
                         if cmd in ("/start", "/help", "/помощь"):
+                            admin_label = (
+                                f"ID {self.admin_user_id}"
+                                if self.admin_user_id is not None
+                                else f"@{self.admin_username}"
+                            )
                             welcome = (
                                 f"🏙 <b>AI City Paris подключён!</b>\n"
-                                f"Администратор: <code>@{html.escape(self.admin_username)}</code>\n\n"
+                                f"Администратор: <code>{html.escape(admin_label)}</code>\n\n"
                                 "Обычные сообщения без команды сначала читает <b>Главный ИИ-Мэр</b>: "
                                 "на вопросы и болтовню он отвечает сразу (без создания лишних задач), "
                                 "а просьбы к отделам или правки кода направляет по адресу.\n\n"

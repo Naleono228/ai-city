@@ -4,10 +4,10 @@ import { OrbitControls } from "@react-three/drei";
 import * as THREE from "three";
 import { ACADEMY_STAND_X } from "../scene/pathfinding";
 
-const CITY_CAMERA_POS = new THREE.Vector3(12, 58, 86);
-const CITY_TARGET = new THREE.Vector3(10, 1, 2);
-const MOBILE_CITY_CAMERA_POS = new THREE.Vector3(0, 62, 94);
-const MOBILE_CITY_TARGET = new THREE.Vector3(0, 1, 2);
+const CITY_CAMERA_POS = new THREE.Vector3(14, 62, 96);
+const CITY_TARGET = new THREE.Vector3(8, 6, 0);
+const MOBILE_CITY_CAMERA_POS = new THREE.Vector3(0, 68, 108);
+const MOBILE_CITY_TARGET = new THREE.Vector3(0, 6, 0);
 
 /**
  * Smooth camera flight controller for City Overview, Building Cutaway (and Academy stands), and Agent Focus.
@@ -133,7 +133,7 @@ export function CameraController({
       enableDamping
       dampingFactor={0.08}
       minDistance={8}
-      maxDistance={130}
+      maxDistance={165}
       minPolarAngle={0.25}
       maxPolarAngle={Math.PI / 2.18}
       touches={{
