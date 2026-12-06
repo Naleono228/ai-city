@@ -9,10 +9,17 @@ A local autonomous multi-agent platform visualized as a 3D Cyberpunk Paris city 
 
 ---
 
-## Live Demo
+## Preview
 
-> **Preview / Demo:** `[Add demo link or walkthrough video here]`
-> *(Designed for local execution with FastAPI + Vite and local/API LLM backends.)*
+### 3D Cyberpunk Paris City
+
+![AI City 3D View](./docs/screenshots/city-3d.png)
+
+### Mobile 2D Remote (`/mobile`)
+
+<p align="center">
+  <img src="./docs/screenshots/mobile-hud.png" alt="AI City Mobile HUD" width="320" />
+</p>
 
 ---
 
